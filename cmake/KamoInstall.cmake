@@ -12,7 +12,9 @@ install(TARGETS KamoPlatform Kamo ${KAMO_ALL_MODULES}
 foreach(module IN LISTS KAMO_ALL_MODULES ITEMS Kamo)
   install(DIRECTORY "${PROJECT_SOURCE_DIR}/Sources/${module}/"
     DESTINATION include/${module}
-    FILES_MATCHING PATTERN "*.h")
+    FILES_MATCHING PATTERN "*.h"
+    PATTERN "*Internal.h" EXCLUDE
+    PATTERN "*Private.h" EXCLUDE)
 endforeach()
 
 install(EXPORT KamoTargets

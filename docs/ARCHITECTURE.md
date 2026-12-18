@@ -116,3 +116,7 @@ my-app/
 | `DB_PATH`         | `database/app.sqlite3`   | KamoORM |
 | `SESSION_DRIVER`  | `cookie`                 | KamoSecurity (`cookie`, `memory`, `file`) |
 | `APP_DEBUG`       | `true` unless production | KamoApplication error pages |
+| `SESSION_FILE_PATH` | `tmp/sessions`         | KamoSecurity file session store |
+| `SESSION_MAX_AGE` | see KamoSecurity docs    | KamoSecurity session lifetime (seconds) |
+| `SESSION_COOKIE_SECURE` | `true` in production | KamoSecurity session cookie Secure flag |
+| `HASH_ITERATIONS` | `600000`                 | KamoSecurity PBKDF2 cost |
