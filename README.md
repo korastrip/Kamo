@@ -9,6 +9,8 @@ It is plain Foundation code. It runs on **macOS** (Apple Foundation) and
 **Linux** (GNUstep Base on libobjc2), and is meant to run behind Caddy or nginx
 on a small VPS.
 
+**Documentation: [kamo.molly.moe](https://kamo.molly.moe)**
+
 ```objc
 #import <Kamo/Kamo.h>
 
