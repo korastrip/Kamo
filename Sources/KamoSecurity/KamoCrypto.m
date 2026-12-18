@@ -3,6 +3,9 @@
 #import <KamoCore/KamoEnv.h>
 #import <KamoCore/KamoLogger.h>
 
+#include <stdint.h>
+#include <stdlib.h>
+
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -98,12 +101,30 @@ static NSError *KamoCryptoError(KamoSecurityError code, NSString *message) {
 
 #pragma mark Encoding
 
+// Encoded directly: three -replaceOccurrencesOfString: passes over the
+// standard encoding cost more than the encoding (session cookies, tokens).
 + (NSString *)base64URLEncode:(NSData *)data {
-    NSMutableString *s = [[data base64EncodedStringWithOptions:0] mutableCopy];
-    [s replaceOccurrencesOfString:@"+" withString:@"-" options:0 range:NSMakeRange(0, s.length)];
-    [s replaceOccurrencesOfString:@"/" withString:@"_" options:0 range:NSMakeRange(0, s.length)];
-    [s replaceOccurrencesOfString:@"=" withString:@"" options:0 range:NSMakeRange(0, s.length)];
-    return s;
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const unsigned char *in = data.bytes;
+    NSUInteger length = data.length;
+    char *out = malloc((length + 2) / 3 * 4 + 1);
+    if (out == NULL) return @"";
+    NSUInteger n = 0, i = 0;
+    for (; i + 2 < length; i += 3) {
+        uint32_t v = ((uint32_t)in[i] << 16) | ((uint32_t)in[i + 1] << 8) | in[i + 2];
+        out[n++] = alphabet[(v >> 18) & 63];
+        out[n++] = alphabet[(v >> 12) & 63];
+        out[n++] = alphabet[(v >> 6) & 63];
+        out[n++] = alphabet[v & 63];
+    }
+    if (i < length) {
+        uint32_t v = (uint32_t)in[i] << 16;
+        if (i + 1 < length) v |= (uint32_t)in[i + 1] << 8;
+        out[n++] = alphabet[(v >> 18) & 63];
+        out[n++] = alphabet[(v >> 12) & 63];
+        if (i + 1 < length) out[n++] = alphabet[(v >> 6) & 63];
+    }
+    return [[NSString alloc] initWithBytesNoCopy:out length:n encoding:NSASCIIStringEncoding freeWhenDone:YES];
 }
 
 // Strict decoder for both alphabets; Foundation decoders differ in how
@@ -114,24 +135,35 @@ static NSData *KamoDecodeBase64(NSString *string, BOOL urlAlphabet) {
     while (length > 0 && [string characterAtIndex:length - 1] == '=') length--;
     if (string.length - length > 2 || length % 4 == 1) return nil;
 
-    NSMutableString *standard = [NSMutableString stringWithCapacity:length + 3];
+    if (length == 0) return [NSData data];
+    // Translated into a byte buffer (not -appendFormat: per character).
+    unichar *chars = malloc(length * sizeof(unichar));
+    char *standard = malloc(length + 4);
+    if (chars == NULL || standard == NULL) {
+        free(chars);
+        free(standard);
+        return nil;
+    }
+    [string getCharacters:chars range:NSMakeRange(0, length)];
+    NSUInteger n = 0;
     for (NSUInteger i = 0; i < length; i++) {
-        unichar c = [string characterAtIndex:i];
+        unichar c = chars[i];
         if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
-            [standard appendFormat:@"%C", c];
-        } else if (c == '-' || c == '+') {
-            if (urlAlphabet ? c == '+' : c == '-') return nil;
-            [standard appendString:@"+"];
-        } else if (c == '_' || c == '/') {
-            if (urlAlphabet ? c == '/' : c == '_') return nil;
-            [standard appendString:@"/"];
+            standard[n++] = (char)c;
+        } else if ((c == '-' || c == '+') && !(urlAlphabet ? c == '+' : c == '-')) {
+            standard[n++] = '+';
+        } else if ((c == '_' || c == '/') && !(urlAlphabet ? c == '/' : c == '_')) {
+            standard[n++] = '/';
         } else {
+            free(chars);
+            free(standard);
             return nil;
         }
     }
-    while (standard.length % 4) [standard appendString:@"="];
-    if (standard.length == 0) return [NSData data];
-    return [[NSData alloc] initWithBase64EncodedString:standard options:0];
+    free(chars);
+    while (n % 4) standard[n++] = '=';
+    NSData *encoded = [[NSData alloc] initWithBytesNoCopy:standard length:n freeWhenDone:YES];
+    return [[NSData alloc] initWithBase64EncodedData:encoded options:0];
 }
 
 + (NSData *)base64URLDecode:(NSString *)string {

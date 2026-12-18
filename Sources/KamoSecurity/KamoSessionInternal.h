@@ -11,7 +11,7 @@ extern NSString *const KamoSessionTimestampKey;     // @"__t"
 /// Unix time of the last write, read from the stored data (0 if unknown).
 @property (nonatomic, readonly) NSTimeInterval lastWrittenAt;
 /// Lazily provides -requestInput when it was not set explicitly.
-@property (nonatomic, weak, nullable) KamoRequest *request;
+@property (nonatomic, strong, nullable) KamoRequest *request;
 @end
 
 /// Keeps only JSON-compatible values (recursively). nil if nothing is left.

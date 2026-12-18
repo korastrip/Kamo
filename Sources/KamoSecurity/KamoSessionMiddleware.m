@@ -50,6 +50,10 @@ static NSString *const KamoSessionIdPurpose = @"session-id";
 @implementation KamoSessionMiddleware {
     NSLock *_lock;
     BOOL _cookieBacked;
+    // _encrypter and _store, published with an atomic store once set (they
+    // never change afterwards), so requests read them without the lock.
+    void *_publishedEncrypter;
+    void *_publishedStore;
 }
 
 @synthesize encrypter = _encrypter;
@@ -82,6 +86,8 @@ KAMO_UNAVAILABLE_INIT
                         format:@"Unknown SESSION_DRIVER \"%@\" (expected cookie, memory or file)", config.driver];
         }
         _cookieBacked = [_store conformsToProtocol:@protocol(KamoCookieBackedSessionStore)];
+        if (_encrypter) _publishedEncrypter = (__bridge void *)_encrypter;
+        if (_store) _publishedStore = (__bridge void *)_store;
     }
     return self;
 }
@@ -91,9 +97,12 @@ KAMO_UNAVAILABLE_INIT
 // Without a key in production this raises, and the request answers 500 with
 // the reason in the log.
 - (KamoEncrypter *)encrypter {
+    void *published = __atomic_load_n(&_publishedEncrypter, __ATOMIC_ACQUIRE);
+    if (published) return (__bridge KamoEncrypter *)published;
     [_lock lock];
     @try {
         if (!_encrypter) _encrypter = [KamoEncrypter defaultEncrypter];
+        __atomic_store_n(&_publishedEncrypter, (__bridge void *)_encrypter, __ATOMIC_RELEASE);
         return _encrypter;
     } @finally {
         [_lock unlock];
@@ -101,6 +110,8 @@ KAMO_UNAVAILABLE_INIT
 }
 
 - (id<KamoSessionStore>)store {
+    void *published = __atomic_load_n(&_publishedStore, __ATOMIC_ACQUIRE);
+    if (published) return (__bridge id<KamoSessionStore>)published;
     [_lock lock];
     BOOL missing = (_store == nil);
     [_lock unlock];
@@ -110,6 +121,7 @@ KAMO_UNAVAILABLE_INIT
         _store = [[KamoCookieSessionStore alloc] initWithEncrypter:encrypter];
         _cookieBacked = YES;
     }
+    __atomic_store_n(&_publishedStore, (__bridge void *)_store, __ATOMIC_RELEASE);
     id<KamoSessionStore> store = _store;
     [_lock unlock];
     return store;
