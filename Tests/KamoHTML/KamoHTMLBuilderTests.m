@@ -308,3 +308,44 @@ KAMO_TEST(ConcurrentBuildingOnManyThreads) {
     });
     KTAssertEqual(failures, 0);
 }
+
+KAMO_TEST(ClassListsAreNormalized) {
+    KamoNode *node = [KamoNode elementWithTagName:@"div"];
+    [node addClasses:@"a b a"];
+    KTAssertEqualObjects([node attribute:@"class"], @"a b");
+    [node addClasses:@"  b\tc\n\nd  a "];
+    KTAssertEqualObjects([node attribute:@"class"], @"a b c d");
+    [node addClasses:@" \t "];
+    KTAssertEqualObjects([node attribute:@"class"], @"a b c d");
+
+    // Unicode whitespace separates classes too.
+    KamoNode *unicode = [KamoNode elementWithTagName:@"div"];
+    [unicode addClasses:@"x\u00a0y\u2003x \u00e9t\u00e9"];
+    KTAssertEqualObjects([unicode attribute:@"class"], @"x y \u00e9t\u00e9");
+
+    KamoNode *blank = [KamoNode elementWithTagName:@"div"];
+    [blank addClasses:@"   "];
+    KTAssertNil([blank attribute:@"class"]);
+
+    // Longer than the fast path handles.
+    NSMutableArray *many = [NSMutableArray array];
+    for (int i = 0; i < 300; i++) [many addObject:[NSString stringWithFormat:@"c%d", i % 200]];
+    KamoNode *big = [KamoNode elementWithTagName:@"div"];
+    [big addClasses:[many componentsJoinedByString:@" "]];
+    KTAssertEqual([[[big attribute:@"class"] componentsSeparatedByString:@" "] count], 200);
+}
+
+KAMO_TEST(EscapingLongAndMixedText) {
+    NSMutableString *input = [NSMutableString string];
+    NSMutableString *expected = [NSMutableString string];
+    for (int i = 0; i < 300; i++) {
+        [input appendString:@"\u00e9<a href=\"x\">'&'</a> "];
+        [expected appendString:@"\u00e9&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt; "];
+    }
+    KTAssertEqualObjects(KamoHTMLEscape(input), expected);
+    KTAssertEqualObjects(KamoHTMLEscape(@"&"), @"&amp;");
+    NSMutableString *mutable = [NSMutableString stringWithString:@"safe"];
+    NSString *escaped = KamoHTMLEscape(mutable);
+    [mutable appendString:@"!"];
+    KTAssertEqualObjects(escaped, @"safe");
+}

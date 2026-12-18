@@ -1,4 +1,5 @@
 #import "KamoNode.h"
+#import <KamoHTTP/KamoHTTPInternal.h>
 
 static NSSet<NSString *> *KamoVoidElements(void) {
     static NSSet *set;
@@ -40,41 +41,9 @@ static BOOL KamoIsBooleanNumber(id value) {
 }
 
 NSString *KamoHTMLEscape(NSString *string) {
-    NSUInteger length = string.length;
-    if (length == 0) return @"";
-    static NSCharacterSet *special;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        special = [NSCharacterSet characterSetWithCharactersInString:@"&<>\"'"];
-    });
-    if ([string rangeOfCharacterFromSet:special].location == NSNotFound) return [string copy];
-
-    unichar stackBuffer[256];
-    unichar *chars = length <= 256 ? stackBuffer : malloc(length * sizeof(unichar));
-    [string getCharacters:chars range:NSMakeRange(0, length)];
-    NSMutableString *out = [NSMutableString stringWithCapacity:length + 16];
-    NSUInteger runStart = 0;
-    for (NSUInteger i = 0; i < length; i++) {
-        NSString *entity = nil;
-        switch (chars[i]) {
-            case '&': entity = @"&amp;"; break;
-            case '<': entity = @"&lt;"; break;
-            case '>': entity = @"&gt;"; break;
-            case '"': entity = @"&quot;"; break;
-            case '\'': entity = @"&#39;"; break;
-            default: continue;
-        }
-        if (i > runStart) {
-            [out appendString:[string substringWithRange:NSMakeRange(runStart, i - runStart)]];
-        }
-        [out appendString:entity];
-        runStart = i + 1;
-    }
-    if (runStart < length) {
-        [out appendString:[string substringFromIndex:runStart]];
-    }
-    if (chars != stackBuffer) free(chars);
-    return out;
+    if (string.length == 0) return @"";
+    NSString *escaped = KamoEscapeHTMLText(string);
+    return escaped == string ? [string copy] : escaped;
 }
 
 @implementation KamoNode {
@@ -197,14 +166,73 @@ NSString *KamoHTMLEscape(NSString *string) {
     return value == [NSNull null] ? @YES : value;
 }
 
+// Splits `existing` + `classes` on ASCII whitespace and drops duplicates,
+// keeping the first occurrence. nil when a fast answer is not possible
+// (non-ASCII text, whose whitespace rules are Unicode's, or a long list).
+static NSString *KamoMergeASCIIClassLists(NSString *existing, NSString *classes, BOOL *empty) {
+    enum { MaxChars = 1024, MaxTokens = 128 };
+    NSUInteger existingLength = existing.length, classesLength = classes.length;
+    NSUInteger total = existingLength + 1 + classesLength;
+    if (total > MaxChars) return nil;
+    unichar chars[MaxChars];
+    [existing getCharacters:chars range:NSMakeRange(0, existingLength)];
+    chars[existingLength] = ' ';
+    [classes getCharacters:chars + existingLength + 1 range:NSMakeRange(0, classesLength)];
+    NSUInteger starts[MaxTokens], lengths[MaxTokens], count = 0, outLength = 0;
+    NSUInteger i = 0;
+    while (i < total) {
+        unichar c = chars[i];
+        if (c >= 0x80) return nil;
+        if (c == ' ' || (c >= '\t' && c <= '\r')) {
+            i++;
+            continue;
+        }
+        NSUInteger start = i;
+        while (i < total && chars[i] != ' ' && !(chars[i] >= '\t' && chars[i] <= '\r')) {
+            if (chars[i] >= 0x80) return nil;
+            i++;
+        }
+        NSUInteger length = i - start;
+        BOOL seen = NO;
+        for (NSUInteger t = 0; t < count && !seen; t++) {
+            seen = lengths[t] == length && memcmp(chars + starts[t], chars + start, length * sizeof(unichar)) == 0;
+        }
+        if (seen) continue;
+        if (count == MaxTokens) return nil;
+        starts[count] = start;
+        lengths[count] = length;
+        count++;
+        outLength += (outLength ? 1 : 0) + length;
+    }
+    *empty = (count == 0);
+    if (count == 0) return @"";
+    // Already normalized (the common case of a literal class list): reuse it.
+    if (existingLength == 0 && outLength == classesLength) return [classes copy];
+    unichar out[MaxChars];
+    NSUInteger n = 0;
+    for (NSUInteger t = 0; t < count; t++) {
+        if (n) out[n++] = ' ';
+        memcpy(out + n, chars + starts[t], lengths[t] * sizeof(unichar));
+        n += lengths[t];
+    }
+    return [[NSString alloc] initWithCharacters:out length:n];
+}
+
 - (void)addClasses:(NSString *)classes {
     [self requireElement];
     if (classes.length == 0) return;
     NSString *existing = _attributeValues[@"class"];
+    if (![existing isKindOfClass:[NSString class]]) existing = @"";
+    BOOL empty = NO;
+    NSString *merged = KamoMergeASCIIClassLists(existing, classes, &empty);
+    if (merged) {
+        if (!empty) [self setAttribute:@"class" value:merged];
+        return;
+    }
     NSMutableArray<NSString *> *tokens = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
-    for (NSString *list in @[[existing isKindOfClass:[NSString class]] ? existing : @"", classes]) {
+    for (NSString *list in @[existing, classes]) {
         for (NSString *token in [list componentsSeparatedByCharactersInSet:whitespace]) {
             if (token.length == 0 || [seen containsObject:token]) continue;
             [seen addObject:token];
@@ -256,7 +284,7 @@ NSString *KamoHTMLEscape(NSString *string) {
 }
 
 - (NSString *)renderHTML {
-    NSMutableString *out = [NSMutableString stringWithCapacity:256];
+    NSMutableString *out = [NSMutableString stringWithCapacity:1024];
     [self renderHTMLInto:out];
     return out;
 }
