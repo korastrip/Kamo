@@ -73,7 +73,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Addresses whose X-Forwarded-For header is believed. Default: loopback
 /// (127.0.0.1, ::1), which fits a reverse proxy on the same host. "*" trusts
 /// every peer; an empty array trusts none. KamoApplication sets it from the
-/// TRUSTED_PROXIES env var (comma-separated) at boot.
+/// TRUSTED_PROXIES env var (comma-separated) when the server starts.
 @property (class, nonatomic, copy) NSArray<NSString *> *trustedProxies;
 
 #pragma mark Body and input
