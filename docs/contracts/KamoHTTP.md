@@ -32,7 +32,7 @@ req.query;         // @{ @"draft": @"1" }
 [req header:@"content-type"];  // case-insensitive
 req.contentType;   // "application/json" (no parameters, lowercased)
 req.keepAlive;     // HTTP/1.1: yes unless "Connection: close"; HTTP/1.0: only with "keep-alive"
-req.ip;            // first X-Forwarded-For entry, else remoteAddress
+req.ip;            // remoteAddress, or X-Forwarded-For when the peer is in KamoRequest.trustedProxies
 ```
 
 **Query strings and form bodies** follow `qs` (Adonis) rules:

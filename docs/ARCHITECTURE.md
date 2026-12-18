@@ -111,6 +111,7 @@ my-app/
 |-------------------|--------------------------|---------|
 | `KAMO_ENV`        | `development`            | KamoEnv (`production`, `development`, `test`) |
 | `HOST` / `PORT`   | `0.0.0.0` / `3333`       | KamoApplication serve |
+| `TRUSTED_PROXIES` | `127.0.0.1,::1`        | Peers whose X-Forwarded-For is believed (`*` = all) |
 | `APP_KEY`         | none (required in prod)  | KamoSecurity: session signing/encryption, CSRF |
 | `LOG_LEVEL`       | `info`                   | KamoLogger |
 | `DB_PATH`         | `database/app.sqlite3`   | KamoORM |

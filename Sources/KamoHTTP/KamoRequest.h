@@ -64,9 +64,17 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Peer IP address, set by the server.
 @property (nonatomic, copy, nullable) NSString *remoteAddress;
-/// Client IP: the first X-Forwarded-For entry when present (Kamo is meant to
-/// run behind a reverse proxy that sets it), else remoteAddress.
+/// Client IP. X-Forwarded-For is only honoured when the connection comes
+/// from a trusted proxy (see +trustedProxies): the list is then read from the
+/// right, skipping trusted hops, and the first other address wins. Otherwise
+/// this is remoteAddress, so clients cannot spoof their address.
 @property (nonatomic, copy, readonly, nullable) NSString *ip;
+
+/// Addresses whose X-Forwarded-For header is believed. Default: loopback
+/// (127.0.0.1, ::1), which fits a reverse proxy on the same host. "*" trusts
+/// every peer; an empty array trusts none. KamoApplication sets it from the
+/// TRUSTED_PROXIES env var (comma-separated) at boot.
+@property (class, nonatomic, copy) NSArray<NSString *> *trustedProxies;
 
 #pragma mark Body and input
 

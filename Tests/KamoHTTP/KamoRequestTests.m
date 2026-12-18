@@ -56,9 +56,28 @@ KAMO_TEST(RequestIPHonoursForwardedFor) {
     KTAssertNil(r.ip);
     r.remoteAddress = @"10.0.0.1";
     KTAssertEqualObjects(r.ip, @"10.0.0.1");
+
     KamoRequest *proxied = Req(@"GET", @"/", @{ @"X-Forwarded-For": @" 203.0.113.7 , 10.0.0.2" }, nil);
     proxied.remoteAddress = @"127.0.0.1";
+    KTAssertEqualObjects(proxied.ip, @"10.0.0.2");
+
+    KamoRequest.trustedProxies = @[ @"127.0.0.1", @"10.0.0.2" ];
     KTAssertEqualObjects(proxied.ip, @"203.0.113.7");
+    KamoRequest.trustedProxies = @[ @"*" ];
+    KTAssertEqualObjects(proxied.ip, @"203.0.113.7");
+    KamoRequest.trustedProxies = @[];
+    KTAssertEqualObjects(proxied.ip, @"127.0.0.1");
+    KamoRequest.trustedProxies = @[ @"127.0.0.1", @"::1" ];
+}
+
+KAMO_TEST(RequestIPIgnoresSpoofedForwardedFor) {
+    KamoRequest *direct = Req(@"GET", @"/", @{ @"X-Forwarded-For": @"1.2.3.4" }, nil);
+    direct.remoteAddress = @"198.51.100.9";
+    KTAssertEqualObjects(direct.ip, @"198.51.100.9");
+
+    KamoRequest *mapped = Req(@"GET", @"/", @{ @"X-Forwarded-For": @"203.0.113.7" }, nil);
+    mapped.remoteAddress = @"::ffff:127.0.0.1";
+    KTAssertEqualObjects(mapped.ip, @"203.0.113.7");
 }
 
 KAMO_TEST(RequestCookies) {

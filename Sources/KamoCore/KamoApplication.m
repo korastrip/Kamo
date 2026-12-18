@@ -515,6 +515,15 @@ static void KamoPrintException(id exception) {
 - (int)serveWithOptions:(NSArray<NSString *> *)options {
     NSString *host = [_env get:@"HOST" default:@"0.0.0.0"];
     NSString *portString = [_env get:@"PORT" default:@"3333"];
+    NSString *trusted = [_env get:@"TRUSTED_PROXIES"];
+    if (trusted != nil) {
+        NSMutableArray<NSString *> *proxies = [NSMutableArray array];
+        for (NSString *entry in [trusted componentsSeparatedByString:@","]) {
+            NSString *value = [entry stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            if (value.length > 0) [proxies addObject:value];
+        }
+        KamoRequest.trustedProxies = proxies;
+    }
 
     for (NSUInteger i = 0; i < options.count; i++) {
         NSString *option = options[i];

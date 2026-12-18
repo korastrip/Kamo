@@ -253,14 +253,51 @@ static int KamoCompareAcceptMatch(KamoAcceptMatch a, KamoAcceptMatch b) {
     return YES;
 }
 
-- (NSString *)ip {
-    NSString *forwarded = _headers[@"x-forwarded-for"];
-    if (forwarded.length > 0) {
-        NSString *first = [[forwarded componentsSeparatedByString:@","].firstObject
-                           stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        if (first.length > 0) return first;
+static NSArray<NSString *> *KamoTrustedProxies;
+
++ (NSArray<NSString *> *)trustedProxies {
+    @synchronized (self) {
+        return KamoTrustedProxies ?: @[ @"127.0.0.1", @"::1" ];
     }
-    return self.remoteAddress;
+}
+
++ (void)setTrustedProxies:(NSArray<NSString *> *)proxies {
+    @synchronized (self) {
+        KamoTrustedProxies = [proxies copy];
+    }
+}
+
+static NSString *KamoNormalizeAddress(NSString *address) {
+    NSString *a = [address stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if ([a hasPrefix:@"::ffff:"] && [a rangeOfString:@"."].location != NSNotFound) a = [a substringFromIndex:7];
+    return a;
+}
+
+static BOOL KamoIsTrusted(NSString *address, NSArray<NSString *> *trusted) {
+    if (address.length == 0) return NO;
+    if ([trusted containsObject:@"*"]) return YES;
+    NSString *a = KamoNormalizeAddress(address);
+    for (NSString *entry in trusted) {
+        if ([KamoNormalizeAddress(entry) isEqualToString:a]) return YES;
+    }
+    return NO;
+}
+
+- (NSString *)ip {
+    NSString *remote = self.remoteAddress;
+    NSArray<NSString *> *trusted = [KamoRequest trustedProxies];
+    NSString *forwarded = _headers[@"x-forwarded-for"];
+    if (forwarded.length == 0 || !KamoIsTrusted(remote, trusted)) return remote;
+
+    NSArray<NSString *> *hops = [forwarded componentsSeparatedByString:@","];
+    NSString *leftmost = nil;
+    for (NSString *hop in hops.reverseObjectEnumerator) {
+        NSString *address = KamoNormalizeAddress(hop);
+        if (address.length == 0) continue;
+        leftmost = address;
+        if (!KamoIsTrusted(address, trusted)) return address;
+    }
+    return leftmost ?: remote;
 }
 
 #pragma mark Query and body
