@@ -1,0 +1,21 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+if(NOT APPLE)
+  find_dependency(Threads)
+endif()
+if(APPLE AND NOT OPENSSL_ROOT_DIR)
+  find_program(_kamo_brew brew)
+  if(_kamo_brew)
+    execute_process(COMMAND ${_kamo_brew} --prefix openssl@3
+      OUTPUT_VARIABLE OPENSSL_ROOT_DIR
+      OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  endif()
+endif()
+find_dependency(SQLite3)
+find_dependency(OpenSSL COMPONENTS Crypto)
+
+include("${CMAKE_CURRENT_LIST_DIR}/KamoTargets.cmake")
+
+check_required_components(Kamo)

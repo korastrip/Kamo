@@ -1,0 +1,23 @@
+add_library(KamoTestSupport STATIC Support/KamoTest.m)
+target_include_directories(KamoTestSupport PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Support")
+target_link_libraries(KamoTestSupport PUBLIC KamoPlatform)
+
+foreach(module IN LISTS KAMO_ALL_MODULES)
+  kamo_add_test(${module})
+endforeach()
+
+if(KAMO_BUILD_CLI AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kamo-cli")
+  file(GLOB_RECURSE cli_test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/kamo-cli/*.m")
+  if(cli_test_sources)
+    add_executable(KamoCLITests ${cli_test_sources})
+    target_link_libraries(KamoCLITests PRIVATE KamoCLICore KamoTestSupport)
+    add_test(NAME KamoCLITests COMMAND KamoCLITests)
+  endif()
+endif()
+
+file(GLOB integration_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Integration/*.m")
+if(integration_sources)
+  add_executable(KamoIntegrationTests ${integration_sources})
+  target_link_libraries(KamoIntegrationTests PRIVATE Kamo KamoTestSupport)
+  add_test(NAME KamoIntegrationTests COMMAND KamoIntegrationTests)
+endif()
