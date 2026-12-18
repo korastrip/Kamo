@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  macos:
+    name: macOS (Apple Foundation)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: brew install ninja openssl@3
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  linux:
+    name: Linux (GNUstep + libobjc2)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build toolchain image
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/toolchain.Dockerfile
+          tags: kamo-toolchain:latest
+          load: true
+          cache-from: type=gha,scope=kamo-toolchain
+          cache-to: type=gha,mode=max,scope=kamo-toolchain
+      - name: Build and test
+        run: |
+          docker run --rm -v "$PWD":/src -w /src kamo-toolchain bash -c '
+            set -e
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+            cmake --build build
+            ctest --test-dir build --output-on-failure'
