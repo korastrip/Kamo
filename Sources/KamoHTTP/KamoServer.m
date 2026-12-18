@@ -130,6 +130,7 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
     KamoServerHandler _handler;
     NSTimeInterval _keepAliveTimeout;
     NSTimeInterval _readTimeout;
+    NSString *_poweredBy;
 
     dispatch_queue_t _queue;
     dispatch_source_t _readSource;
@@ -153,6 +154,7 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
         _handler = server.handler;
         _keepAliveTimeout = server.keepAliveTimeout > 0 ? server.keepAliveTimeout : 5;
         _readTimeout = server.readTimeout > 0 ? server.readTimeout : 30;
+        _poweredBy = [server.poweredBy copy];
         _parser = [KamoHTTPParser new];
         _parser.maxBodySize = server.maxBodySize;
         _parser.maxHeaderSize = server.maxHeaderSize;
@@ -322,7 +324,8 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
         struct stat st;
         if (file >= 0 && fstat(file, &st) == 0 && S_ISREG(st.st_mode)) {
             NSData *headData = [response serializedHeadWithContentLength:(unsigned long long)st.st_size
-                                                               keepAlive:keepAlive];
+                                                               keepAlive:keepAlive
+                                                               poweredBy:_poweredBy];
             BOOL ok = KamoWriteAll(_fd, headData.bytes, headData.length, _readTimeout);
             if (ok && !head) {
                 char *buffer = KamoThreadReadBuffer();
@@ -349,7 +352,7 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
     }
 
     NSData *body = bodyless ? nil : response.body;
-    NSData *headData = [response serializedHeadWithContentLength:body.length keepAlive:keepAlive];
+    NSData *headData = [response serializedHeadWithContentLength:body.length keepAlive:keepAlive poweredBy:_poweredBy];
     if (head || body.length == 0) {
         return KamoWriteAll(_fd, headData.bytes, headData.length, _readTimeout);
     }
@@ -421,6 +424,7 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
         _maxHeaderSize = 64 * 1024;
         _keepAliveTimeout = 5;
         _readTimeout = 30;
+        _poweredBy = @"Kamo";
         _lock = [NSLock new];
         _connections = [NSMutableSet set];
         _acceptQueue = dispatch_queue_create("dev.kamo.http.accept", DISPATCH_QUEUE_SERIAL);

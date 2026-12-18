@@ -93,6 +93,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// `contentLength` is the body or file size.
 - (NSData *)serializedHeadWithContentLength:(unsigned long long)contentLength
                                   keepAlive:(BOOL)keepAlive;
+/// Same, plus `X-Powered-By: <poweredBy>` unless the response already has an
+/// X-Powered-By header or `poweredBy` is nil or empty.
+- (NSData *)serializedHeadWithContentLength:(unsigned long long)contentLength
+                                  keepAlive:(BOOL)keepAlive
+                                  poweredBy:(nullable NSString *)poweredBy;
 
 @end
 

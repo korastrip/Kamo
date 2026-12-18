@@ -568,3 +568,54 @@ KAMO_TEST(ServerIdleConnectionsDoNotBlockNewClients) {
     KTAssertTrue(-[start timeIntervalSinceNow] < 1.0);
     [server stop];
 }
+
+KAMO_TEST(ServerSendsPoweredByByDefault) {
+    KamoServer *server = StartServer(^(KamoRequest *req, KamoResponse *res) {
+        if ([req.path isEqualToString:@"/own"]) [res header:@"x-powered-by" value:@"Mine"];
+        if ([req.path isEqualToString:@"/boom"]) [NSException raise:NSInternalInconsistencyException format:@"boom"];
+        [res text:@"ok"];
+    }, nil);
+    KTAssertEqualObjects(server.poweredBy, @"Kamo");
+    KTClient *client = [[KTClient alloc] initWithPort:server.port];
+    [client send:@"GET / HTTP/1.1\r\n\r\n"];
+    KTAssertEqualObjects([client readResponse].headers[@"x-powered-by"], @"Kamo");
+    [client send:@"HEAD / HTTP/1.1\r\n\r\n"];
+    KTAssertEqualObjects([client readResponseToHead:YES].headers[@"x-powered-by"], @"Kamo");
+    [client send:@"GET /own HTTP/1.1\r\n\r\n"];
+    KTResponse *own = [client readResponse];
+    KTAssertEqualObjects(own.headers[@"x-powered-by"], @"Mine");
+    KTAssertEqual([own.head componentsSeparatedByString:@"owered-"].count, 2);
+    [client send:@"GET /boom HTTP/1.1\r\n\r\n"];
+    KTResponse *failed = [client readResponse];
+    KTAssertEqual(failed.status, 500);
+    KTAssertEqualObjects(failed.headers[@"x-powered-by"], @"Kamo");
+    // Errors the server answers by itself.
+    KTClient *bad = [[KTClient alloc] initWithPort:server.port];
+    [bad send:@"NONSENSE\r\n\r\n"];
+    KTResponse *rejected = [bad readResponse];
+    KTAssertEqual(rejected.status, 400);
+    KTAssertEqualObjects(rejected.headers[@"x-powered-by"], @"Kamo");
+    [server stop];
+}
+
+KAMO_TEST(ServerPoweredByCanBeChangedOrDisabled) {
+    KamoServer *custom = StartServer(^(KamoRequest *req, KamoResponse *res) { [res text:@"ok"]; },
+                                     ^(KamoServer *s) { s.poweredBy = @"Acme\r\nX: y"; });
+    KTClient *client = [[KTClient alloc] initWithPort:custom.port];
+    [client send:@"GET / HTTP/1.1\r\n\r\n"];
+    KTResponse *res = [client readResponse];
+    KTAssertEqualObjects(res.headers[@"x-powered-by"], @"AcmeX: y");
+    KTAssertNil(res.headers[@"x"]);
+    [custom stop];
+
+    for (NSString *value in @[ @"", [NSNull null] ]) {
+        KamoServer *off = StartServer(^(KamoRequest *req, KamoResponse *res) { [res text:@"ok"]; },
+                                      ^(KamoServer *s) { s.poweredBy = value == (id)[NSNull null] ? nil : value; });
+        KTClient *c = [[KTClient alloc] initWithPort:off.port];
+        [c send:@"GET / HTTP/1.1\r\n\r\n"];
+        KTResponse *r = [c readResponse];
+        KTAssertEqual(r.status, 200);
+        KTAssertNil(r.headers[@"x-powered-by"]);
+        [off stop];
+    }
+}

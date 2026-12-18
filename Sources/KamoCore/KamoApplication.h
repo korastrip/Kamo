@@ -54,6 +54,10 @@ typedef int (^KamoCommandHandler)(KamoApplication *app, NSArray<NSString *> *arg
 @property (nonatomic, strong, readonly) NSMutableDictionary<NSString *, id> *viewGlobals;
 
 @property (nonatomic, copy, nullable) KamoErrorHandler errorHandler;
+/// X-Powered-By header sent with every response that does not set its own
+/// (default "Kamo"); nil or empty sends none. Given to the server by
+/// -listenOnHost:port:error:, so set it at boot.
+@property (nonatomic, copy, nullable) NSString *poweredBy;
 
 /// Output for commands (colors, badges, dotted rows, tasks, prompts):
 /// +[KamoTerminal processTerminal] by default. Tests can swap it to capture

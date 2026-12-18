@@ -167,6 +167,7 @@ server.maxBodySize = 10 * 1024 * 1024;  // 413 above
 server.maxHeaderSize = 64 * 1024;       // 431 above
 server.keepAliveTimeout = 5;            // idle keep-alive connections are closed
 server.readTimeout = 30;                // a started request must finish in time, or 408
+server.poweredBy = @"Kamo";             // X-Powered-By value (default); nil or @"" sends none
 if (![server startOnHost:@"0.0.0.0" port:3333 error:&error]) { ... }
 server.port;    // the real port, useful with port 0
 [server stop];  // closes the listener (the port is free on return); in-flight requests finish
@@ -183,6 +184,13 @@ server.port;    // the real port, useful with port 0
   - Files are streamed in 64 KiB chunks.
 - Malformed requests get 400. The other errors are 413, 417, 431, 501 (unknown Transfer-Encoding) and 505. After an error the connection is closed gracefully.
 - Writes never raise SIGPIPE.
+- Every response the server writes carries `X-Powered-By: Kamo` (the
+  `poweredBy` value), error responses it builds itself (400, 408, 413, 500...),
+  files and HEAD answers included, unless the response already has an
+  X-Powered-By header: set one per response to override it. `poweredBy` is
+  read when a connection is accepted, so set it before starting. The header is
+  added by `-serializedHeadWithContentLength:keepAlive:poweredBy:`; the shorter
+  `-serializedHeadWithContentLength:keepAlive:` adds none.
 
 ## KamoHTTPParser
 

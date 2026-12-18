@@ -210,3 +210,18 @@ KAMO_TEST(CookieHeaderValueEncodesEverything) {
                          @"Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=None");
     KTAssertEqualObjects([KamoCookie parseCookieHeader:@"x=caf%C3%A9%20%25%3B%22%5C%2Cok"][@"x"], @"caf\u00e9 %;\"\\,ok");
 }
+
+KAMO_TEST(ResponseHeadPoweredBy) {
+    KamoResponse *res = [KamoResponse new];
+    NSString *head = [[NSString alloc] initWithData:[res serializedHeadWithContentLength:0 keepAlive:NO poweredBy:@"Kamo"]
+                                           encoding:NSUTF8StringEncoding];
+    KTAssertTrue([head rangeOfString:@"\r\nX-Powered-By: Kamo\r\n"].location != NSNotFound);
+    head = [[NSString alloc] initWithData:[res serializedHeadWithContentLength:0 keepAlive:NO]
+                                 encoding:NSUTF8StringEncoding];
+    KTAssertTrue([head rangeOfString:@"Powered"].location == NSNotFound);
+    [res header:@"X-POWERED-BY" value:@"PHP/4"];
+    head = [[NSString alloc] initWithData:[res serializedHeadWithContentLength:0 keepAlive:NO poweredBy:@"Kamo"]
+                                 encoding:NSUTF8StringEncoding];
+    KTAssertTrue([head rangeOfString:@"X-POWERED-BY: PHP/4\r\n"].location != NSNotFound);
+    KTAssertTrue([head rangeOfString:@"Kamo"].location == NSNotFound);
+}

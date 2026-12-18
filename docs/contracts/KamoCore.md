@@ -25,6 +25,7 @@ int main(int argc, const char *argv[]) {
 | `app.viewRenderer` | `id<KamoViewRenderer>` (set by KamoView). |
 | `app.viewGlobals` | Data merged into every view. Fill at boot only. |
 | `app.errorHandler` | `BOOL (^)(ctx, status, exception)`: return YES if you wrote the response. |
+| `app.poweredBy` | `X-Powered-By` value sent with every response (default `"Kamo"`); `nil` or `@""` sends none. Set at boot: `listenOnHost:` hands it to the server. A response can set its own `X-Powered-By` header. |
 | `setService:forKey:` / `serviceForKey:` | Thread-safe registry for shared services. |
 | `handleRequest:` / `handleRequest:response:` | Full pipeline, synchronous. Tests call it directly. Sets `response.request`. |
 | `listenOnHost:port:error:` / `stop` / `server` | Non-blocking server (KamoServer). |

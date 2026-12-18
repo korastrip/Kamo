@@ -24,6 +24,11 @@ typedef void (^KamoServerHandler)(KamoRequest *request, KamoResponse *response);
 @property (nonatomic) NSTimeInterval keepAliveTimeout;
 /// Time allowed to receive a full request once it started (default 30 s).
 @property (nonatomic) NSTimeInterval readTimeout;
+/// Value of the X-Powered-By header added to every response that does not set
+/// its own, including the error responses the server writes itself (default
+/// "Kamo"). nil or empty: no header. Read when a connection is accepted, so set
+/// it before -startOnHost:port:error:.
+@property (nonatomic, copy, nullable) NSString *poweredBy;
 
 /// Binds and starts accepting connections in the background. Returns NO and
 /// fills `error` if the socket cannot be bound. Port 0 picks a free port.

@@ -410,6 +410,12 @@ static BOOL KamoIsValidHeaderName(const char *name) {
 }
 
 - (NSData *)serializedHeadWithContentLength:(unsigned long long)contentLength keepAlive:(BOOL)keepAlive {
+    return [self serializedHeadWithContentLength:contentLength keepAlive:keepAlive poweredBy:nil];
+}
+
+- (NSData *)serializedHeadWithContentLength:(unsigned long long)contentLength
+                                  keepAlive:(BOOL)keepAlive
+                                  poweredBy:(NSString *)poweredBy {
     NSInteger status = self.statusCode;
     if (status < 100 || status > 999) status = 500;
     NSMutableData *head = [NSMutableData dataWithCapacity:256 + 64 * _headers.count];
@@ -419,7 +425,7 @@ static BOOL KamoIsValidHeaderName(const char *name) {
     KamoAppendHeaderValue(head, KamoHTTPReasonPhrase(status));
     KamoAppendLiteral(head, "\r\n");
 
-    BOOL hasDate = NO;
+    BOOL hasDate = NO, hasPoweredBy = NO;
     NSArray *names = _headers.count > 1
         ? [_headers.allKeys sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]
         : _headers.allKeys;
@@ -432,9 +438,15 @@ static BOOL KamoIsValidHeaderName(const char *name) {
             continue;
         }
         if (strcasecmp(bytes, "date") == 0) hasDate = YES;
+        if (strcasecmp(bytes, "x-powered-by") == 0) hasPoweredBy = YES;
         KamoAppendLiteral(head, bytes);
         KamoAppendLiteral(head, ": ");
         KamoAppendHeaderValue(head, _headers[name]);
+        KamoAppendLiteral(head, "\r\n");
+    }
+    if (!hasPoweredBy && poweredBy.length) {
+        KamoAppendLiteral(head, "X-Powered-By: ");
+        KamoAppendHeaderValue(head, poweredBy);
         KamoAppendLiteral(head, "\r\n");
     }
     for (KamoCookie *cookie in _cookies) {

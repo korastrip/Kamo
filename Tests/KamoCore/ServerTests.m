@@ -103,3 +103,27 @@ KAMO_TEST(ServeBlocksUntilStopped) {
     KTAssertEqual(exitCode, 0);
     [KamoLogger sharedLogger].level = previous;
 }
+
+KAMO_TEST(AppPoweredByReachesTheServer) {
+    KamoApplication *app = [KamoApplication new];
+    app.debug = NO;
+    KTAssertEqualObjects(app.poweredBy, @"Kamo");
+    [app.router get:@"/" handler:^id(KamoContext *ctx) { return @"up"; }];
+    NSError *error = nil;
+    KTAssertTrue([app listenOnHost:@"127.0.0.1" port:0 error:&error]);
+    NSString *response = RawHTTP(app.server.port, @"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    KTAssertContains(response, @"\r\nX-Powered-By: Kamo\r\n");
+    response = RawHTTP(app.server.port, @"GET /missing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    KTAssertContains(response, @"HTTP/1.1 404");
+    KTAssertContains(response, @"\r\nX-Powered-By: Kamo\r\n");
+    [app stop];
+
+    KamoApplication *quiet = [KamoApplication new];
+    quiet.poweredBy = nil;
+    [quiet.router get:@"/" handler:^id(KamoContext *ctx) { return @"up"; }];
+    KTAssertTrue([quiet listenOnHost:@"127.0.0.1" port:0 error:&error]);
+    response = RawHTTP(quiet.server.port, @"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    KTAssertContains(response, @"up");
+    KTAssertFalse([response.lowercaseString containsString:@"x-powered-by"]);
+    [quiet stop];
+}

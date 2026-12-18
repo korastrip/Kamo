@@ -77,6 +77,7 @@ static void KamoPrintException(id exception) {
         _services = [NSMutableDictionary dictionary];
         _commands = [NSMutableDictionary dictionary];
         _terminal = [KamoTerminal processTerminal];
+        _poweredBy = @"Kamo";
     }
     return self;
 }
@@ -423,6 +424,7 @@ static void KamoPrintException(id exception) {
         }
         [app handleRequest:request response:response];
     }];
+    server.poweredBy = self.poweredBy;
     if (![server startOnHost:host port:port error:error]) return NO;
     [_lock lock];
     _server = server;
