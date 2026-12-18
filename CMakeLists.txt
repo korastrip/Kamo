@@ -45,8 +45,10 @@ target_include_directories(Kamo INTERFACE
 # Modules are static libraries full of categories (e.g. -[KamoApplication useViews])
 # and classes only reached through the runtime (controllers, middleware by
 # name). The linker would drop those object files, so pull in whole archives.
+# Installed packages must name the namespaced targets.
 target_link_libraries(Kamo INTERFACE
-  "$<LINK_LIBRARY:WHOLE_ARCHIVE,KamoHTTP,KamoCore,KamoView,KamoSecurity,KamoValidation,KamoORM,KamoHTML>")
+  "$<BUILD_INTERFACE:$<LINK_LIBRARY:WHOLE_ARCHIVE,KamoHTTP,KamoCore,KamoView,KamoSecurity,KamoValidation,KamoORM,KamoHTML>>"
+  "$<INSTALL_INTERFACE:$<LINK_LIBRARY:WHOLE_ARCHIVE,Kamo::KamoHTTP,Kamo::KamoCore,Kamo::KamoView,Kamo::KamoSecurity,Kamo::KamoValidation,Kamo::KamoORM,Kamo::KamoHTML>>")
 
 if(KAMO_BUILD_CLI)
   add_subdirectory(Sources/kamo-cli)
