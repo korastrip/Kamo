@@ -1,0 +1,11 @@
+/build/
+.env
+.env.*
+!.env.example
+database/*.sqlite3
+database/*.sqlite3-*
+tmp/
+.DS_Store
+.idea/
+.vscode/
+compile_commands.json

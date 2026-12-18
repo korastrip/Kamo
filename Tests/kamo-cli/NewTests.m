@@ -1,0 +1,142 @@
+#import "KamoTest.h"
+#import "KamoCLITestSupport.h"
+#import "KamoCLIEnvFile.h"
+#import "KamoCLINew.h"
+#import "KamoCLIProject.h"
+#import "KamoCLIGenerators.h"
+
+static NSString *RepositoryRoot(void) {
+    NSString *root = [[@__FILE__ stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"../.."].stringByStandardizingPath;
+    return [root hasSuffix:@"/"] ? [root substringToIndex:root.length - 1] : root;
+}
+
+KAMO_TEST(NewProjectFilesFollowTheLayout) {
+    KamoCLINewOptions *options = [KamoCLINewOptions new];
+    options.name = @"my-blog";
+    options.appKey = @"base64:test";
+    options.date = KamoCLITestDate();
+    NSArray<KamoCLIFile *> *files = KamoCLINewProjectFiles(options);
+    NSMutableArray *paths = [NSMutableArray array];
+    for (KamoCLIFile *file in files) [paths addObject:file.path];
+    for (NSString *expected in @[@"CMakeLists.txt", @"main.m", @"start/routes.m", @"start/kernel.m",
+                                 @"app/Controllers/HomeController.h", @"app/Controllers/HomeController.m",
+                                 @"app/Models/User.h", @"app/Views/WelcomePage.m",
+                                 @"database/migrations/Migration_20261218120000_CreateUsers.m",
+                                 @"resources/views/home.kamo", @"resources/views/layouts/main.kamo",
+                                 @"public/favicon.svg", @"public/robots.txt", @".env", @".env.example",
+                                 @".gitignore", @".dockerignore", @"Dockerfile", @"Caddyfile", @"README.md"]) {
+        if (![paths containsObject:expected]) KTFail(@"missing %@", expected);
+    }
+    for (KamoCLIFile *file in files) {
+        if ([file.contents rangeOfString:@"%{"].location != NSNotFound) KTFail(@"%@ has a leftover placeholder", file.path);
+        if ([file.path rangeOfString:@"TIMESTAMP"].location != NSNotFound) KTFail(@"%@ was not renamed", file.path);
+    }
+}
+
+KAMO_TEST(NewCreatesApplication) {
+    NSString *dir = KamoCLITestDirectory(@"new-app");
+    KamoCLITestRun *run = [KamoCLITestRun runIn:dir];
+    KTAssertEqual(([run kamo:@[@"new", @"blog", @"--kamo-path", RepositoryRoot(), @"--kamo-ref", @"v1.2.0"]]), 0);
+    NSString *root = [dir stringByAppendingPathComponent:@"blog"];
+
+    NSString *cmake = KamoCLITestRead(root, @"CMakeLists.txt");
+    KTAssertContains(cmake, @"project(blog LANGUAGES C OBJC)");
+    KTAssertContains(cmake, ([NSString stringWithFormat:@"set(KAMO_PATH \"%@\"", RepositoryRoot()]));
+    KTAssertContains(cmake, @"set(KAMO_GIT_REF \"v1.2.0\"");
+    KTAssertContains(cmake, @"find_package(Kamo CONFIG");
+    KTAssertContains(cmake, @"target_link_libraries(${PROJECT_NAME} PRIVATE Kamo::Kamo)");
+    KTAssertEqualObjects(KamoCLIProjectName(root), @"blog");
+    KTAssertEqualObjects(KamoCLIFindProjectRoot([root stringByAppendingPathComponent:@"app/Controllers"]), root);
+
+    NSString *key = KamoCLIEnvValue(KamoCLITestRead(root, @".env"), @"APP_KEY");
+    KTAssertTrue([key hasPrefix:@"base64:"]);
+    KTAssertEqual([[NSData alloc] initWithBase64EncodedString:[key substringFromIndex:7] options:0].length, 32);
+    KTAssertEqualObjects(KamoCLIEnvValue(KamoCLITestRead(root, @".env.example"), @"APP_KEY"), @"");
+
+    KTAssertContains(KamoCLITestRead(root, @"main.m"), @"[views setGlobal:@\"Blog\" forKey:@\"appName\"]");
+    KTAssertContains(KamoCLITestRead(root, @"Dockerfile"), @"CMD [\"/app/blog\", \"serve\"]");
+    KTAssertContains(KamoCLITestRead(root, @".gitignore"), @".env");
+    KTAssertContains(run.output, @"kamo serve --watch");
+}
+
+KAMO_TEST(NewRefusesNonEmptyDirectoryWithoutForce) {
+    NSString *dir = KamoCLITestDirectory(@"new-existing");
+    NSString *root = [dir stringByAppendingPathComponent:@"blog"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:NULL];
+    [@"keep me" writeToFile:[root stringByAppendingPathComponent:@"notes.txt"] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+
+    KamoCLITestRun *run = [KamoCLITestRun runIn:dir];
+    KTAssertEqual(([run kamo:@[@"new", @"blog"]]), 1);
+    KTAssertContains(run.errors, @"already exists and is not empty");
+    KTAssertNil(KamoCLITestRead(root, @"main.m"));
+
+    KamoCLITestRun *forced = [KamoCLITestRun runIn:dir];
+    KTAssertEqual(([forced kamo:@[@"new", @"blog", @"--force"]]), 0);
+    KTAssertNotNil(KamoCLITestRead(root, @"main.m"));
+    KTAssertEqualObjects(KamoCLITestRead(root, @"notes.txt"), @"keep me");
+}
+
+KAMO_TEST(NewValidatesArguments) {
+    NSString *dir = KamoCLITestDirectory(@"new-invalid");
+    KamoCLITestRun *run = [KamoCLITestRun runIn:dir];
+    KTAssertEqual(([run kamo:@[@"new", @"1blog"]]), 2);
+    KTAssertContains(run.errors, @"Invalid application name '1blog'");
+    KTAssertEqual(([run kamo:@[@"new", @"blog", @"--kamo-path", dir]]), 2);
+    KTAssertContains(run.errors, @"is not a Kamo checkout");
+    KTAssertEqual(([run kamo:@[@"new"]]), 2);
+    KTAssertNil(KamoCLITestRead(dir, @"blog/main.m"));
+}
+
+KAMO_TEST(NewAcceptsAPath) {
+    NSString *dir = KamoCLITestDirectory(@"new-path");
+    KamoCLITestRun *run = [KamoCLITestRun runIn:dir];
+    KTAssertEqual(([run kamo:@[@"new", @"apps/shop"]]), 0);
+    KTAssertContains(KamoCLITestRead(dir, @"apps/shop/CMakeLists.txt"), @"project(shop ");
+    KTAssertContains(KamoCLITestRead(dir, @"apps/shop/CMakeLists.txt"), @"set(KAMO_PATH \"\"");
+}
+
+KAMO_TEST(KeyGenerateWritesEnv) {
+    NSString *dir = KamoCLITestDirectory(@"key-generate");
+    KTAssertEqual(([[KamoCLITestRun runIn:dir] kamo:@[@"new", @"app"]]), 0);
+    NSString *root = [dir stringByAppendingPathComponent:@"app"];
+    NSString *original = KamoCLIEnvValue(KamoCLITestRead(root, @".env"), @"APP_KEY");
+
+    KamoCLITestRun *refused = [KamoCLITestRun runIn:root];
+    KTAssertEqual(([refused kamo:@[@"key:generate"]]), 1);
+    KTAssertContains(refused.errors, @"APP_KEY is already set");
+    KTAssertEqualObjects(KamoCLIEnvValue(KamoCLITestRead(root, @".env"), @"APP_KEY"), original);
+
+    KamoCLITestRun *forced = [KamoCLITestRun runIn:root];
+    KTAssertEqual(([forced kamo:@[@"key:generate", @"--force"]]), 0);
+    NSString *env = KamoCLITestRead(root, @".env");
+    NSString *replaced = KamoCLIEnvValue(env, @"APP_KEY");
+    KTAssertTrue([replaced hasPrefix:@"base64:"]);
+    KTAssertFalse([replaced isEqualToString:original]);
+    KTAssertContains(env, @"DB_PATH=database/app.sqlite3");
+
+    // No .env: created from .env.example.
+    [[NSFileManager defaultManager] removeItemAtPath:[root stringByAppendingPathComponent:@".env"] error:NULL];
+    KamoCLITestRun *created = [KamoCLITestRun runIn:root];
+    KTAssertEqual(([created kamo:@[@"key:generate"]]), 0);
+    KTAssertContains(created.output, @"create    .env");
+    env = KamoCLITestRead(root, @".env");
+    KTAssertTrue([KamoCLIEnvValue(env, @"APP_KEY") hasPrefix:@"base64:"]);
+    KTAssertContains(env, @"SESSION_DRIVER=cookie");
+}
+
+KAMO_TEST(KeyGenerateShowPrintsOnly) {
+    NSString *dir = KamoCLITestDirectory(@"key-show");
+    KamoCLITestRun *run = [KamoCLITestRun runIn:dir];
+    KTAssertEqual(([run kamo:@[@"key:generate", @"--show"]]), 0);
+    KTAssertTrue([run.output hasPrefix:@"base64:"]);
+    KTAssertNil(KamoCLITestRead(dir, @".env"));
+}
+
+KAMO_TEST(NewForceOverAnAppKeepsOneUsersMigration) {
+    NSString *dir = KamoCLITestDirectory(@"new-twice");
+    KTAssertEqual(([[KamoCLITestRun runIn:dir] kamo:@[@"new", @"app"]]), 0);
+    KamoCLITestRun *later = [KamoCLITestRun runIn:dir];
+    later.context.now = [KamoCLITestDate() dateByAddingTimeInterval:3600];
+    KTAssertEqual(([later kamo:@[@"new", @"app", @"--force"]]), 0);
+    KTAssertEqual(KamoCLIExistingMigrations([dir stringByAppendingPathComponent:@"app"], @"CreateUsers").count, 1);
+}

@@ -1,0 +1,371 @@
+#import "KamoCLIGenerators.h"
+#import "KamoCLINames.h"
+#import "KamoCLITemplates.h"
+
+static NSString *Render(NSString *templateName, NSDictionary<NSString *, NSString *> *values) {
+    NSString *source = KamoCLITemplate([@"make/" stringByAppendingString:templateName]);
+    NSCAssert(source != nil, @"missing embedded template make/%@", templateName);
+    return KamoCLIRenderTemplate(source ?: @"", values);
+}
+
+static BOOL ValidateName(NSString *name, NSString *what, NSError **error) {
+    if (KamoCLIIsValidName(name)) return YES;
+    if (error) {
+        *error = KamoCLIError([NSString stringWithFormat:
+            @"Invalid %@ name '%@': use letters, digits, '_' or '-', starting with a letter (e.g. blog_post or BlogPost).",
+            what, name]);
+    }
+    return NO;
+}
+
+// "BlogPost" -> "Blog post", for titles in generated pages.
+static NSString *HumanTitle(NSString *name) {
+    NSString *sentence = [KamoCLIWords(name) componentsJoinedByString:@" "];
+    if (!sentence.length) return sentence;
+    return [[[sentence substringToIndex:1] uppercaseString] stringByAppendingString:[sentence substringFromIndex:1]];
+}
+
+NSArray<KamoCLIFile *> *KamoCLIControllerFiles(NSString *name, BOOL resource, NSError **error) {
+    if (!ValidateName(name, @"controller", error)) return nil;
+    NSString *className = KamoCLIControllerName(name);
+    NSString *base = KamoCLIStripSuffix(className, @"Controller");
+    NSDictionary *values = @{
+        @"className": className,
+        @"resourcePath": KamoCLISnakeCase(base),
+        @"resourceTitle": KamoCLISingularize(KamoCLIWords(base).lastObject ?: @"item"),
+    };
+    NSString *dir = @"app/Controllers";
+    return @[
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"%@/%@.h", dir, className]
+                         contents:Render(@"controller.h", values)],
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"%@/%@.m", dir, className]
+                         contents:Render(resource ? @"controller-resource.m" : @"controller.m", values)],
+    ];
+}
+
+NSArray<KamoCLIFile *> *KamoCLIModelFiles(NSString *name, NSError **error) {
+    if (!ValidateName(name, @"model", error)) return nil;
+    NSString *className = KamoCLIModelName(name);
+    NSDictionary *values = @{@"className": className, @"table": KamoCLITableName(className)};
+    return @[
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Models/%@.h", className]
+                         contents:Render(@"model.h", values)],
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Models/%@.m", className]
+                         contents:Render(@"model.m", values)],
+    ];
+}
+
+NSArray<KamoCLIFile *> *KamoCLIMigrationFiles(NSString *name, NSDate *date, NSError **error) {
+    if (!ValidateName(name, @"migration", error)) return nil;
+    NSString *migrationName = KamoCLIMigrationName(name);
+    NSString *className = [NSString stringWithFormat:@"Migration_%@_%@", KamoCLIMigrationTimestamp(date), migrationName];
+    NSString *table = KamoCLIMigrationCreatedTable(migrationName);
+    NSString *contents = table
+        ? Render(@"migration-create.m", @{@"className": className, @"table": table})
+        : Render(@"migration.m", @{@"className": className});
+    return @[[KamoCLIFile fileWithPath:[NSString stringWithFormat:@"database/migrations/%@.m", className]
+                              contents:contents]];
+}
+
+NSArray<KamoCLIFile *> *KamoCLIMiddlewareFiles(NSString *name, NSError **error) {
+    if (!ValidateName(name, @"middleware", error)) return nil;
+    NSString *className = KamoCLIMiddlewareName(name);
+    NSDictionary *values = @{
+        @"className": className,
+        @"middlewareName": KamoCLICamelCase(KamoCLIStripSuffix(className, @"Middleware")),
+    };
+    return @[
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Middleware/%@.h", className]
+                         contents:Render(@"middleware.h", values)],
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Middleware/%@.m", className]
+                         contents:Render(@"middleware.m", values)],
+    ];
+}
+
+NSArray<KamoCLIFile *> *KamoCLIViewFiles(NSString *name, NSError **error) {
+    NSString *path = KamoCLIViewPath(name);
+    if (!path) {
+        if (error) *error = KamoCLIError([NSString stringWithFormat:
+            @"Invalid view name '%@': use a path such as posts/index (no '..').", name]);
+        return nil;
+    }
+    NSString *title = HumanTitle(path.lastPathComponent);
+    return @[[KamoCLIFile fileWithPath:[NSString stringWithFormat:@"resources/views/%@.kamo", path]
+                              contents:Render(@"view.kamo", @{@"title": title})]];
+}
+
+NSArray<KamoCLIFile *> *KamoCLIValidatorFiles(NSString *name, NSError **error) {
+    if (!ValidateName(name, @"validator", error)) return nil;
+    NSString *className = KamoCLIValidatorName(name);
+    NSDictionary *values = @{@"className": className};
+    return @[
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Validators/%@.h", className]
+                         contents:Render(@"validator.h", values)],
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Validators/%@.m", className]
+                         contents:Render(@"validator.m", values)],
+    ];
+}
+
+NSArray<KamoCLIFile *> *KamoCLISeederFiles(NSString *name, NSError **error) {
+    if (!ValidateName(name, @"seeder", error)) return nil;
+    NSString *className = KamoCLISeederName(name);
+    return @[[KamoCLIFile fileWithPath:[NSString stringWithFormat:@"database/seeders/%@.m", className]
+                              contents:Render(@"seeder.m", @{@"className": className})]];
+}
+
+// KamoHTML tags are C functions named after the element (Div, Button...): a
+// component with the same name would not link.
+static NSSet<NSString *> *HTMLTagFunctionNames(void) {
+    static NSSet *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSArray *tags = @[@"a", @"abbr", @"address", @"area", @"article", @"aside", @"audio", @"b", @"base",
+                          @"bdi", @"bdo", @"blockquote", @"body", @"br", @"button", @"canvas", @"caption",
+                          @"cite", @"code", @"col", @"colgroup", @"data", @"datalist", @"dd", @"del",
+                          @"details", @"dfn", @"dialog", @"div", @"dl", @"dt", @"em", @"embed", @"fieldset",
+                          @"figcaption", @"figure", @"footer", @"form", @"h1", @"h2", @"h3", @"h4", @"h5",
+                          @"h6", @"head", @"header", @"hgroup", @"hr", @"html", @"i", @"iframe", @"img",
+                          @"input", @"ins", @"kbd", @"label", @"legend", @"li", @"link", @"main", @"map",
+                          @"mark", @"menu", @"meta", @"meter", @"nav", @"noscript", @"object", @"ol",
+                          @"optgroup", @"option", @"output", @"p", @"param", @"picture", @"pre",
+                          @"progress", @"q", @"rp", @"rt", @"ruby", @"s", @"samp", @"script", @"search",
+                          @"section", @"select", @"slot", @"small", @"source", @"span", @"strong",
+                          @"style", @"sub", @"summary", @"sup", @"svg", @"table", @"tbody", @"td",
+                          @"template", @"textarea", @"tfoot", @"th", @"thead", @"time", @"title", @"tr",
+                          @"track", @"u", @"ul", @"var", @"video", @"wbr",
+                          @"document", @"text", @"raw", @"fragment", @"stylesheet", @"element",
+                          @"style_tag", @"svg_rect", @"rect", @"tailwind_cdn"];
+        NSMutableSet *set = [NSMutableSet set];
+        for (NSString *tag in tags) [set addObject:KamoCLIPascalCase(tag)];
+        names = set;
+    });
+    return names;
+}
+
+NSArray<KamoCLIFile *> *KamoCLIComponentFiles(NSString *name, NSError **error) {
+    if (!ValidateName(name, @"component", error)) return nil;
+    NSString *functionName = KamoCLIComponentName(name);
+    if ([HTMLTagFunctionNames() containsObject:functionName]) {
+        if (error) *error = KamoCLIError([NSString stringWithFormat:
+            @"'%@' is already a KamoHTML tag function. Pick a more specific name, e.g. Primary%@ or App%@.",
+            functionName, functionName, functionName]);
+        return nil;
+    }
+    NSDictionary *values = @{@"className": functionName};
+    return @[
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Views/%@.h", functionName]
+                         contents:Render(@"component.h", values)],
+        [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Views/%@.m", functionName]
+                         contents:Render(@"component.m", values)],
+    ];
+}
+
+NSArray<NSString *> *KamoCLIExistingMigrations(NSString *root, NSString *migrationName) {
+    NSString *dir = [root stringByAppendingPathComponent:@"database/migrations"];
+    NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL] ?: @[];
+    NSString *suffix = [NSString stringWithFormat:@"_%@.m", migrationName];
+    NSMutableArray *matches = [NSMutableArray array];
+    for (NSString *file in files) {
+        if ([file hasPrefix:@"Migration_"] && [file hasSuffix:suffix]
+            && file.length == @"Migration_".length + 14 + suffix.length) {
+            [matches addObject:[@"database/migrations" stringByAppendingPathComponent:file]];
+        }
+    }
+    [matches sortUsingSelector:@selector(compare:)];
+    return matches;
+}
+
+NSDate *KamoCLINextMigrationDate(NSString *root, NSDate *now) {
+    NSString *dir = [root stringByAppendingPathComponent:@"database/migrations"];
+    NSString *newest = nil;
+    for (NSString *file in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
+        if (![file hasPrefix:@"Migration_"] || file.length < @"Migration_".length + 14) continue;
+        NSString *timestamp = [file substringWithRange:NSMakeRange(@"Migration_".length, 14)];
+        if (!newest || [timestamp compare:newest] == NSOrderedDescending) newest = timestamp;
+    }
+    if (!newest) return now;
+
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    formatter.dateFormat = @"yyyyMMddHHmmss";
+    NSDate *newestDate = [formatter dateFromString:newest];
+    if (newestDate && [KamoCLIMigrationTimestamp(now) compare:newest] != NSOrderedDescending) {
+        return [newestDate dateByAddingTimeInterval:1];
+    }
+    return now;
+}
+
+#pragma mark Commands
+
+typedef NSArray<KamoCLIFile *> *_Nullable (^KamoCLIFileBuilder)(NSString *name, KamoCLIArguments *arguments, NSError **error);
+
+static int RunGenerator(KamoCLIContext *context, KamoCLIArguments *arguments, NSString *command,
+                        KamoCLIFileBuilder builder, NSString *_Nullable (^hint)(NSArray<KamoCLIFile *> *files)) {
+    if (arguments.positional.count != 1) {
+        [context printError:@"Usage: kamo %@ <name>. See `kamo %@ --help`.", command, command];
+        return 2;
+    }
+    NSString *root = KamoCLIRequireProjectRoot(context);
+    if (!root) return 1;
+
+    NSError *error = nil;
+    NSArray<KamoCLIFile *> *files = builder(arguments.positional[0], arguments, &error);
+    if (!files) {
+        [context printError:@"%@", error.localizedDescription];
+        return 2;
+    }
+    if (!KamoCLIWriteFiles(files, root, [arguments flag:@"force"], context)) return 1;
+    NSString *message = hint ? hint(files) : nil;
+    if (message.length) [context print:@"\n%@", message];
+    return 0;
+}
+
+static NSString *ClassNameOfFile(KamoCLIFile *file) {
+    return file.path.lastPathComponent.stringByDeletingPathExtension;
+}
+
+static KamoCLIOption *ForceOption(void) {
+    return [KamoCLIOption flag:@"force" shortName:@"f" summary:@"Overwrite files that already exist"];
+}
+
+static int WriteMigration(KamoCLIContext *context, NSString *root, NSString *name, BOOL force) {
+    NSString *migrationName = KamoCLIMigrationName(name);
+    NSArray *existing = KamoCLIExistingMigrations(root, migrationName);
+    if (existing.count && !force) {
+        for (NSString *path in existing) [context printStatus:@"exists" path:path];
+        [context printError:@"A migration named %@ already exists. Pick another name, or use --force to add one anyway.",
+                            migrationName];
+        return 1;
+    }
+    NSError *error = nil;
+    NSArray *files = KamoCLIMigrationFiles(name, KamoCLINextMigrationDate(root, context.now), &error);
+    if (!files) {
+        [context printError:@"%@", error.localizedDescription];
+        return 2;
+    }
+    return KamoCLIWriteFiles(files, root, force, context) ? 0 : 1;
+}
+
+static KamoCLICommand *Generator(NSString *name, NSString *summary, NSString *usage, NSString *details,
+                                 NSArray<KamoCLIOption *> *extraOptions, KamoCLIHandler handler) {
+    KamoCLICommand *command = [KamoCLICommand new];
+    command.name = name;
+    command.group = @"Generators";
+    command.summary = summary;
+    command.usage = usage;
+    command.details = details;
+    command.options = [extraOptions arrayByAddingObject:ForceOption()];
+    command.handler = handler;
+    return command;
+}
+
+NSArray<KamoCLICommand *> *KamoCLIGeneratorCommands(void) {
+    NSMutableArray<KamoCLICommand *> *commands = [NSMutableArray array];
+
+    [commands addObject:Generator(@"make:controller", @"Create a controller in app/Controllers", @"<name> [--resource]",
+        @"The name is pluralized and suffixed: post, Posts and posts_controller all give PostsController.",
+        @[[KamoCLIOption flag:@"resource" shortName:@"r" summary:@"Add the 7 RESTful actions (index, create, store, show, edit, update, destroy)"]],
+        ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
+            BOOL resource = [arguments flag:@"resource"];
+            return RunGenerator(context, arguments, @"make:controller",
+                ^NSArray *(NSString *name, KamoCLIArguments *args, NSError **error) {
+                    return KamoCLIControllerFiles(name, resource, error);
+                },
+                ^NSString *(NSArray<KamoCLIFile *> *files) {
+                    NSString *className = ClassNameOfFile(files[0]);
+                    NSString *path = KamoCLISnakeCase(KamoCLIStripSuffix(className, @"Controller"));
+                    return resource
+                        ? [NSString stringWithFormat:@"Add to start/routes.m:\n    [router resource:@\"%@\" controller:@\"%@\"];", path, className]
+                        : [NSString stringWithFormat:@"Add to start/routes.m:\n    [router get:@\"/%@\" action:@\"%@#index\"];", path, className];
+                });
+        })];
+
+    [commands addObject:Generator(@"make:model", @"Create a model in app/Models", @"<name> [--migration]",
+        @"The name is singularized: posts and Post both give Post (table posts).",
+        @[[KamoCLIOption flag:@"migration" shortName:@"m" summary:@"Also create a migration for the model's table"]],
+        ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
+            int status = RunGenerator(context, arguments, @"make:model",
+                ^NSArray *(NSString *name, KamoCLIArguments *args, NSError **error) {
+                    return KamoCLIModelFiles(name, error);
+                }, nil);
+            if (status != 0 || ![arguments flag:@"migration"]) return status;
+            NSString *table = KamoCLITableName(KamoCLIModelName(arguments.positional[0]));
+            return WriteMigration(context, KamoCLIFindProjectRoot(context.workingDirectory),
+                                  [@"create_" stringByAppendingString:table], [arguments flag:@"force"]);
+        })];
+
+    [commands addObject:Generator(@"make:migration", @"Create a timestamped migration in database/migrations", @"<name>",
+        @"create_posts (or CreatePosts) generates a createTable/dropTable migration for the posts table;\n"
+        @"any other name (add_slug_to_posts) generates an empty migration.\n"
+        @"File and class: Migration_<YYYYMMDDHHMMSS>_<Name>, timestamp in UTC.",
+        @[],
+        ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
+            if (arguments.positional.count != 1) {
+                [context printError:@"Usage: kamo make:migration <name>. See `kamo make:migration --help`."];
+                return 2;
+            }
+            NSString *root = KamoCLIRequireProjectRoot(context);
+            if (!root) return 1;
+            return WriteMigration(context, root, arguments.positional[0], [arguments flag:@"force"]);
+        })];
+
+    [commands addObject:Generator(@"make:middleware", @"Create a middleware in app/Middleware", @"<name>",
+        @"auth and AuthMiddleware both give AuthMiddleware.", @[],
+        ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
+            return RunGenerator(context, arguments, @"make:middleware",
+                ^NSArray *(NSString *name, KamoCLIArguments *args, NSError **error) {
+                    return KamoCLIMiddlewareFiles(name, error);
+                },
+                ^NSString *(NSArray<KamoCLIFile *> *files) {
+                    NSString *className = ClassNameOfFile(files[0]);
+                    NSString *alias = KamoCLICamelCase(KamoCLIStripSuffix(className, @"Middleware"));
+                    return [NSString stringWithFormat:@"Register it in start/kernel.m (import \"app/Middleware/%@.h\"):\n"
+                                                      @"    [app registerMiddleware:[%@ new] named:@\"%@\"];",
+                                                      className, className, alias];
+                });
+        })];
+
+    [commands addObject:Generator(@"make:view", @"Create a template in resources/views", @"<path>",
+        @"posts/index (or posts.index) creates resources/views/posts/index.kamo using layouts/main.", @[],
+        ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
+            return RunGenerator(context, arguments, @"make:view",
+                ^NSArray *(NSString *name, KamoCLIArguments *args, NSError **error) {
+                    return KamoCLIViewFiles(name, error);
+                },
+                ^NSString *(NSArray<KamoCLIFile *> *files) {
+                    NSString *view = [files[0].path substringFromIndex:@"resources/views/".length].stringByDeletingPathExtension;
+                    return [NSString stringWithFormat:@"Render it with:\n    return [ctx view:@\"%@\" with:@{}];", view];
+                });
+        })];
+
+    [commands addObject:Generator(@"make:validator", @"Create a validator in app/Validators", @"<name>",
+        @"create_post gives CreatePostValidator, with a cached schema to pass to [ctx validate:].", @[],
+        ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
+            return RunGenerator(context, arguments, @"make:validator",
+                ^NSArray *(NSString *name, KamoCLIArguments *args, NSError **error) {
+                    return KamoCLIValidatorFiles(name, error);
+                }, nil);
+        })];
+
+    [commands addObject:Generator(@"make:seeder", @"Create a seeder in database/seeders", @"<name>",
+        @"user and UserSeeder both give UserSeeder. Run seeders with `kamo db:seed`.", @[],
+        ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
+            return RunGenerator(context, arguments, @"make:seeder",
+                ^NSArray *(NSString *name, KamoCLIArguments *args, NSError **error) {
+                    return KamoCLISeederFiles(name, error);
+                }, nil);
+        })];
+
+    [commands addObject:Generator(@"make:component", @"Create a KamoHTML component in app/Views", @"<name>",
+        @"user_card gives the function UserCard() in app/Views/UserCard.{h,m}.\n"
+        @"Names of HTML tag functions (Button, Header...) are refused.", @[],
+        ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
+            return RunGenerator(context, arguments, @"make:component",
+                ^NSArray *(NSString *name, KamoCLIArguments *args, NSError **error) {
+                    return KamoCLIComponentFiles(name, error);
+                }, nil);
+        })];
+
+    return commands;
+}

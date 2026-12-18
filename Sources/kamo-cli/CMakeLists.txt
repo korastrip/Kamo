@@ -2,14 +2,26 @@
 # Everything except main.m goes into KamoCLICore so the test suite can link it.
 file(GLOB_RECURSE cli_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.m")
 list(FILTER cli_sources EXCLUDE REGEX "/main\\.m$")
-if(NOT cli_sources)
-  set(cli_sources "${PROJECT_BINARY_DIR}/kamo_empty_cli.c")
-  file(WRITE "${cli_sources}" "void kamo_empty_cli(void) {}\n")
-endif()
+list(FILTER cli_sources EXCLUDE REGEX "/templates/")
 
-add_library(KamoCLICore STATIC ${cli_sources})
+# Project templates (templates/**/*.tpl) are embedded in the binary so an
+# installed `kamo` works from anywhere. They are regenerated when they change.
+file(GLOB_RECURSE cli_templates CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/templates/*")
+set(cli_template_data "${CMAKE_CURRENT_BINARY_DIR}/KamoCLITemplateData.c")
+add_custom_command(
+  OUTPUT "${cli_template_data}"
+  COMMAND ${CMAKE_COMMAND}
+    "-DTEMPLATE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/templates"
+    "-DOUTPUT=${cli_template_data}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedTemplates.cmake"
+  DEPENDS ${cli_templates} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedTemplates.cmake"
+  COMMENT "Embedding kamo project templates"
+  VERBATIM)
+
+add_library(KamoCLICore STATIC ${cli_sources} "${cli_template_data}")
 target_include_directories(KamoCLICore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(KamoCLICore PUBLIC KamoPlatform)
+target_compile_definitions(KamoCLICore PRIVATE KAMO_CLI_VERSION="${PROJECT_VERSION}")
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/main.m")
   add_executable(kamo main.m)
