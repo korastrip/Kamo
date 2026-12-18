@@ -10,6 +10,15 @@ NSMutableArray<NSString *> *ORMHookLog(void) {
     return log;
 }
 
+// Hooks also run from the multi-threaded tests: NSMutableArray is not
+// thread-safe, so appends are serialized.
+static void ORMLogHook(NSString *name) {
+    NSMutableArray *log = ORMHookLog();
+    @synchronized (log) {
+        [log addObject:name];
+    }
+}
+
 @implementation User
 
 + (NSArray<NSString *> *)fillable {
@@ -53,18 +62,18 @@ NSMutableArray<NSString *> *ORMHookLog(void) {
 }
 
 - (void)beforeSave {
-    [ORMHookLog() addObject:@"beforeSave"];
+    ORMLogHook(@"beforeSave");
     if (self.title && !self.slug) {
         self.slug = [[self.title lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@"-"];
     }
 }
-- (void)afterSave { [ORMHookLog() addObject:@"afterSave"]; }
-- (void)beforeCreate { [ORMHookLog() addObject:@"beforeCreate"]; }
-- (void)afterCreate { [ORMHookLog() addObject:@"afterCreate"]; }
-- (void)beforeUpdate { [ORMHookLog() addObject:@"beforeUpdate"]; }
-- (void)afterUpdate { [ORMHookLog() addObject:@"afterUpdate"]; }
-- (void)beforeDelete { [ORMHookLog() addObject:@"beforeDelete"]; }
-- (void)afterDelete { [ORMHookLog() addObject:@"afterDelete"]; }
+- (void)afterSave { ORMLogHook(@"afterSave"); }
+- (void)beforeCreate { ORMLogHook(@"beforeCreate"); }
+- (void)afterCreate { ORMLogHook(@"afterCreate"); }
+- (void)beforeUpdate { ORMLogHook(@"beforeUpdate"); }
+- (void)afterUpdate { ORMLogHook(@"afterUpdate"); }
+- (void)beforeDelete { ORMLogHook(@"beforeDelete"); }
+- (void)afterDelete { ORMLogHook(@"afterDelete"); }
 
 @end
 
