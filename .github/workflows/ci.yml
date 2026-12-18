@@ -19,6 +19,14 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Example app
+        working-directory: Examples/blog
+        run: |
+          cmake -S . -B build -G Ninja
+          cmake --build build
+          DB_PATH=/tmp/blog.sqlite3 ./build/blog migration:run
+          DB_PATH=/tmp/blog.sqlite3 ./build/blog db:seed
+          ./build/blog routes
 
   linux:
     name: Linux (GNUstep + libobjc2)
@@ -41,4 +49,10 @@ jobs:
             set -e
             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
             cmake --build build
-            ctest --test-dir build --output-on-failure'
+            ctest --test-dir build --output-on-failure
+            cd Examples/blog
+            cmake -S . -B build -G Ninja
+            cmake --build build
+            DB_PATH=/tmp/blog.sqlite3 ./build/blog migration:run
+            DB_PATH=/tmp/blog.sqlite3 ./build/blog db:seed
+            ./build/blog routes'
