@@ -10,7 +10,6 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 option(KAMO_BUILD_TESTS "Build the Kamo test suites" ON)
 option(KAMO_BUILD_CLI "Build the kamo command line tool" ON)
-option(KAMO_BUILD_EXAMPLES "Build the example applications" ON)
 
 include(KamoPlatform)
 include(KamoModules)
@@ -57,10 +56,6 @@ endif()
 if(KAMO_BUILD_TESTS)
   enable_testing()
   add_subdirectory(Tests)
-endif()
-
-if(KAMO_BUILD_EXAMPLES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Examples/CMakeLists.txt")
-  add_subdirectory(Examples)
 endif()
 
 include(KamoInstall)

@@ -22,7 +22,6 @@ if(KAMO_PATH)
   message(STATUS "Kamo: local checkout ${kamo_path}")
   set(KAMO_BUILD_TESTS OFF)
   set(KAMO_BUILD_CLI OFF)
-  set(KAMO_BUILD_EXAMPLES OFF)
   add_subdirectory("${kamo_path}" "${CMAKE_BINARY_DIR}/_kamo" EXCLUDE_FROM_ALL)
 else()
   find_package(Kamo CONFIG QUIET)
@@ -32,8 +31,7 @@ else()
     message(STATUS "Kamo: fetching https://github.com/korastrip/Kamo (${KAMO_GIT_REF})")
     set(KAMO_BUILD_TESTS OFF)
     set(KAMO_BUILD_CLI OFF)
-    set(KAMO_BUILD_EXAMPLES OFF)
-    include(FetchContent)
+      include(FetchContent)
     FetchContent_Declare(kamo
       GIT_REPOSITORY https://github.com/korastrip/Kamo.git
       GIT_TAG        ${KAMO_GIT_REF}
