@@ -2,12 +2,17 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// A file received in a multipart/form-data body.
+/// A file received in a multipart/form-data body. `filename` is the client's
+/// name reduced to its last path component (never contains "/" or "\\").
 @interface KamoUploadedFile : NSObject
 @property (nonatomic, copy, readonly) NSString *fieldName;
 @property (nonatomic, copy, readonly, nullable) NSString *filename;
 @property (nonatomic, copy, readonly, nullable) NSString *contentType;
 @property (nonatomic, strong, readonly) NSData *data;
+/// data.length
+@property (nonatomic, readonly) NSUInteger size;
+/// Lowercased extension of `filename` without the dot ("" if none).
+@property (nonatomic, copy, readonly) NSString *extensionName;
 - (instancetype)initWithFieldName:(NSString *)fieldName
                          filename:(nullable NSString *)filename
                       contentType:(nullable NSString *)contentType
@@ -59,7 +64,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Peer IP address, set by the server.
 @property (nonatomic, copy, nullable) NSString *remoteAddress;
-/// Client IP, honouring X-Forwarded-For when behind a reverse proxy.
+/// Client IP: the first X-Forwarded-For entry when present (Kamo is meant to
+/// run behind a reverse proxy that sets it), else remoteAddress.
 @property (nonatomic, copy, readonly, nullable) NSString *ip;
 
 #pragma mark Body and input
@@ -79,7 +85,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// nil if there is no body or it failed to parse (see bodyParseError).
 @property (nonatomic, strong, readonly, nullable) id parsedBody;
 @property (nonatomic, strong, readonly, nullable) NSError *bodyParseError;
+/// Uploaded files by field name. When several files share a field name
+/// ("photos[]"), this holds the last one; see -filesForField: and -allFiles.
 @property (nonatomic, copy, readonly) NSDictionary<NSString *, KamoUploadedFile *> *files;
+/// Every uploaded file, in body order.
+@property (nonatomic, copy, readonly) NSArray<KamoUploadedFile *> *allFiles;
+- (nullable KamoUploadedFile *)file:(NSString *)fieldName;
+/// All files sent under `fieldName` (e.g. "photos[]" for a multiple file input).
+- (NSArray<KamoUploadedFile *> *)filesForField:(NSString *)fieldName;
 
 /// Query merged with a dictionary body (body wins on conflicts).
 - (NSDictionary<NSString *, id> *)all;
@@ -97,11 +110,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)isJSON;
 - (BOOL)isPlist;
 - (BOOL)isForm;
-/// YES if the Accept header prefers JSON over HTML, or X-Requested-With is set.
+/// YES if the Accept header prefers JSON over HTML (q-values, then
+/// specificity, then order), or X-Requested-With is XMLHttpRequest.
 - (BOOL)wantsJSON;
-/// YES if the Accept header prefers a property list.
+/// YES if the Accept header explicitly asks for a property list
+/// (application/x-plist, application/plist or text/x-plist) and prefers it
+/// over both JSON and HTML.
 - (BOOL)wantsPlist;
-/// YES if `mimeType` is acceptable according to the Accept header (wildcards honoured).
+/// YES if `mimeType` is acceptable according to the Accept header (wildcards
+/// and q=0 honoured; no Accept header accepts everything). Shortcuts "json",
+/// "html", "text" and "plist" are accepted.
 - (BOOL)accepts:(NSString *)mimeType;
 
 @end
