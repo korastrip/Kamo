@@ -1,0 +1,8 @@
+@layout('layouts/main')
+
+@section('title')Edit {{ post.title }}@end
+
+@section('content')
+  <h1>Edit post</h1>
+  @include('posts/form', { action: route('posts.update', { id: post.id }), method: 'PUT', submit: 'Save' })
+@end

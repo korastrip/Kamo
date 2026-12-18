@@ -1,0 +1,14 @@
+@layout('layouts/main')
+
+@section('title')Log in@end
+
+@section('content')
+  <h1>Log in</h1>
+  <form method="POST" action="{{ route('login.store') }}" class="form">
+    {{ csrfField }}
+    @!component('components/field', { name: 'email', label: 'Email', type: 'email', value: old('email'), error: error('email') })
+    @!component('components/field', { name: 'password', label: 'Password', type: 'password', error: error('password') })
+    <button class="button">Log in</button>
+  </form>
+  <p class="muted">No account yet? <a href="{{ route('register') }}">Register</a></p>
+@end

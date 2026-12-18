@@ -1,0 +1,22 @@
+@layout('layouts/main')
+
+@section('title'){{ post.title }}@end
+
+@section('content')
+  <article>
+    <h1>{{ post.title }}</h1>
+    <p class="muted">by {{ post.authorName }} · {{ date(post.createdAt, 'MMM d, yyyy') }}</p>
+    <div class="body">{{ nl2br(post.body) }}</div>
+  </article>
+
+  @if(canEdit)
+    <div class="actions">
+      <a class="button" href="{{ route('posts.edit', { id: post.id }) }}">Edit</a>
+      <form method="POST" action="{{ route('posts.destroy', { id: post.id }) }}">
+        {{ csrfField }}
+        <input type="hidden" name="_method" value="DELETE">
+        <button class="button button-danger">Delete</button>
+      </form>
+    </div>
+  @end
+@end

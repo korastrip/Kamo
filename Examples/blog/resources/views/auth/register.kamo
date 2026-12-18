@@ -1,0 +1,16 @@
+@layout('layouts/main')
+
+@section('title')Register@end
+
+@section('content')
+  <h1>Create an account</h1>
+  <form method="POST" action="{{ route('register.store') }}" class="form">
+    {{ csrfField }}
+    @!component('components/field', { name: 'name', label: 'Name', value: old('name'), error: error('name') })
+    @!component('components/field', { name: 'email', label: 'Email', type: 'email', value: old('email'), error: error('email') })
+    @!component('components/field', { name: 'password', label: 'Password (8 characters or more)', type: 'password', error: error('password') })
+    @!component('components/field', { name: 'password_confirmation', label: 'Confirm password', type: 'password' })
+    <button class="button">Register</button>
+  </form>
+  <p class="muted">Already registered? <a href="{{ route('login') }}">Log in</a></p>
+@end

@@ -1,0 +1,10 @@
+{{-- Shared by create and edit (@include shares their variables). --}}
+<form method="POST" action="{{ action }}" class="form">
+  {{ csrfField }}
+  @if(method)
+    <input type="hidden" name="_method" value="{{ method }}">
+  @end
+  @!component('components/field', { name: 'title', label: 'Title', value: old('title', post.title), error: error('title') })
+  @!component('components/field', { name: 'body', label: 'Body', type: 'textarea', value: old('body', post.body), error: error('body') })
+  <button class="button">{{ submit }}</button>
+</form>

@@ -1,0 +1,16 @@
+<nav class="nav">
+  <a class="brand" href="{{ route('home') }}">{{ appName }}</a>
+  <a href="{{ route('about') }}">About</a>
+  <span class="spacer"></span>
+  @if(user)
+    <a class="button" href="{{ route('posts.create') }}">New post</a>
+    <span class="muted">{{ user.name }}</span>
+    <form method="POST" action="{{ route('logout') }}">
+      {{ csrfField }}
+      <button class="link">Log out</button>
+    </form>
+  @else
+    <a href="{{ route('login') }}">Log in</a>
+    <a class="button" href="{{ route('register') }}">Register</a>
+  @end
+</nav>

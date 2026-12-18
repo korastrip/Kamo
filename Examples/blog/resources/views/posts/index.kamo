@@ -1,0 +1,23 @@
+@layout('layouts/main')
+
+@section('content')
+  <h1>Latest posts</h1>
+
+  @each(post in posts.items)
+    @!component('components/post_card', { post })
+  @else
+    <p class="muted">No posts yet. Run <code>kamo db:seed</code> or write the first one.</p>
+  @end
+
+  @if(posts.hasPages)
+    <nav class="pager">
+      @if(posts.currentPage > 1)
+        <a href="/?page={{ posts.currentPage - 1 }}">← Newer</a>
+      @end
+      <span class="muted">Page {{ posts.currentPage }} of {{ posts.lastPage }}</span>
+      @if(posts.currentPage < posts.lastPage)
+        <a href="/?page={{ posts.currentPage + 1 }}">Older →</a>
+      @end
+    </nav>
+  @end
+@end
