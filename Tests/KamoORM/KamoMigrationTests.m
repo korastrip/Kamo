@@ -1,0 +1,272 @@
+#import "KamoTest.h"
+#import "ORMFixtures.h"
+#import <KamoCore/KamoApplication.h>
+
+@interface Migration_19990101000000_Alpha : KamoMigration
+@end
+@implementation Migration_19990101000000_Alpha
+- (void)up:(KamoSchemaBuilder *)schema {
+    [schema createTable:@"alpha" with:^(KamoTableBuilder *table) {
+        [table increments:@"id"];
+        [[table string:@"name"] defaultTo:@"it's"];
+    }];
+}
+- (void)down:(KamoSchemaBuilder *)schema {
+    [schema dropTable:@"alpha"];
+}
+@end
+
+@interface Migration_19990101000001_Beta : KamoMigration
+@end
+@implementation Migration_19990101000001_Beta
+- (void)up:(KamoSchemaBuilder *)schema {
+    [schema createTable:@"beta" with:^(KamoTableBuilder *table) {
+        [table increments:@"id"];
+    }];
+}
+- (void)down:(KamoSchemaBuilder *)schema {
+    [schema dropTable:@"beta"];
+}
+@end
+
+@interface UsersSeeder : KamoSeeder
+@end
+@implementation UsersSeeder
+- (void)run:(KamoDatabase *)database {
+    [User create:@{@"email": @"seed@example.com", @"name": @"Seed"} error:NULL];
+}
+@end
+
+@interface ZBrokenSeeder : KamoSeeder
+@end
+@implementation ZBrokenSeeder
+- (void)run:(KamoDatabase *)database {
+    if (!ORMFailingMigrationEnabled) return;
+    [User create:@{@"email": @"partial@example.com"} error:NULL];
+    [NSException raise:@"SeedFailure" format:@"seeder exploded"];
+}
+@end
+
+static KamoDatabase *EmptyDatabase(void) {
+    KamoDatabase *db = [KamoDatabase databaseWithPath:@":memory:" error:NULL];
+    [KamoDatabase setDefaultDatabase:db];
+    return db;
+}
+
+KAMO_TEST(MigratorDiscoversSubclassesInOrder) {
+    NSArray *names = [[KamoMigrator discoverMigrations] valueForKey:@"migrationName"];
+    KTAssertTrue([names containsObject:@"Migration_20260101000000_CreateUsers"]);
+    KTAssertTrue([names containsObject:@"Migration_19990101000000_Alpha"]);
+    KTAssertFalse([names containsObject:@"KamoMigration"]);
+    KTAssertEqualObjects(names, [names sortedArrayUsingSelector:@selector(compare:)]);
+    KTAssertEqualObjects([[KamoSeeder discoverSeeders] valueForKey:@"description"], (@[@"UsersSeeder", @"ZBrokenSeeder"]));
+}
+
+KAMO_TEST(MigratorRunsRollsBackAndReportsStatus) {
+    KamoDatabase *db = EmptyDatabase();
+    KamoMigrator *migrator = [[KamoMigrator alloc] initWithDatabase:db
+        migrations:@[Migration_19990101000001_Beta.class, Migration_19990101000000_Alpha.class]];
+    NSError *error = nil;
+
+    KTAssertEqualObjects([migrator run:&error], (@[@"Migration_19990101000000_Alpha", @"Migration_19990101000001_Beta"]));
+    KTAssertTrue([db tableExists:@"alpha"]);
+    KTAssertEqualObjects([migrator run:&error], @[]);
+
+    [db execute:@"INSERT INTO alpha DEFAULT VALUES" params:nil error:NULL];
+    KTAssertEqualObjects([[KamoQuery table:@"alpha"] first][@"name"], @"it's");
+
+    NSArray<KamoMigrationStatus *> *status = [migrator status];
+    KTAssertEqual(status.count, 2);
+    KTAssertEqual(status[0].batch, 1);
+    KTAssertFalse(status[0].pending);
+    KTAssertNotNil(status[0].migratedAt);
+
+    KTAssertEqualObjects([migrator rollback:&error], (@[@"Migration_19990101000001_Beta", @"Migration_19990101000000_Alpha"]));
+    KTAssertFalse([db tableExists:@"alpha"]);
+    KTAssertTrue([migrator status][0].pending);
+    KTAssertEqualObjects([migrator rollback:&error], @[]);
+}
+
+KAMO_TEST(MigratorRollsBackOnlyTheLastBatch) {
+    KamoDatabase *db = EmptyDatabase();
+    NSError *error = nil;
+    KamoMigrator *first = [[KamoMigrator alloc] initWithDatabase:db migrations:@[Migration_19990101000000_Alpha.class]];
+    [first run:&error];
+    KamoMigrator *both = [[KamoMigrator alloc] initWithDatabase:db
+        migrations:@[Migration_19990101000000_Alpha.class, Migration_19990101000001_Beta.class]];
+    KTAssertEqualObjects([both run:&error], @[@"Migration_19990101000001_Beta"]);
+    KTAssertEqual([both status][1].batch, 2);
+
+    KTAssertEqualObjects([both rollback:&error], @[@"Migration_19990101000001_Beta"]);
+    KTAssertTrue([db tableExists:@"alpha"]);
+    KTAssertFalse([db tableExists:@"beta"]);
+
+    [both run:&error];
+    KTAssertEqualObjects([both reset:&error], (@[@"Migration_19990101000001_Beta", @"Migration_19990101000000_Alpha"]));
+    KTAssertFalse([db tableExists:@"alpha"]);
+}
+
+KAMO_TEST(MigratorRollsBackAFailingMigration) {
+    KamoDatabase *db = EmptyDatabase();
+    KamoMigrator *migrator = [[KamoMigrator alloc] initWithDatabase:db];
+    ORMFailingMigrationEnabled = YES;
+    NSError *error = nil;
+    NSArray *names = [migrator run:&error];
+    ORMFailingMigrationEnabled = NO;
+    KTAssertNil(names);
+    KTAssertContains(error.localizedDescription, @"Migration_20260101000009_Failing");
+    KTAssertFalse([db tableExists:@"half_done"]);   // rolled back with its migration
+    KTAssertTrue([db tableExists:@"users"]);        // earlier migrations stay
+    KTAssertTrue([[migrator status].lastObject isPending]);
+
+    KTAssertNotNil([migrator run:&error]);          // fixed: runs the rest
+    KTAssertFalse([[migrator status].lastObject isPending]);
+}
+
+KAMO_TEST(MigratorFreshDropsEverything) {
+    KamoDatabase *db = ORMSetUpDatabase();
+    [User create:@{@"email": @"gone@example.com"} error:NULL];
+    [db execute:@"CREATE TABLE stray (x)" params:nil error:NULL];
+    NSError *error = nil;
+    NSArray *names = [[[KamoMigrator alloc] initWithDatabase:db] fresh:&error];
+    KTAssertTrue(names.count >= 5);
+    KTAssertFalse([db tableExists:@"stray"]);
+    KTAssertEqual([[User query] count], 0);
+    NSDictionary *fk = [db query:@"PRAGMA foreign_keys" params:nil error:NULL].firstObject;
+    KTAssertEqualObjects(fk[@"foreign_keys"], @1);
+}
+
+KAMO_TEST(MigratorReportsMissingClasses) {
+    KamoDatabase *db = EmptyDatabase();
+    KamoMigrator *migrator = [[KamoMigrator alloc] initWithDatabase:db migrations:@[Migration_19990101000000_Alpha.class]];
+    [migrator run:NULL];
+    [db execute:@"INSERT INTO kamo_migrations (name, batch, migrated_at) VALUES ('Migration_Gone', 2, '2026-01-01T00:00:00Z')"
+         params:nil error:NULL];
+    KamoMigrationStatus *gone = [migrator status].lastObject;
+    KTAssertEqualObjects(gone.name, @"Migration_Gone");
+    KTAssertTrue(gone.missing);
+    NSError *error = nil;
+    KTAssertNil([migrator rollback:&error]);
+    KTAssertContains(error.localizedDescription, @"Migration_Gone");
+}
+
+KAMO_TEST(SchemaBuildsColumnsAndConstraints) {
+    KamoDatabase *db = EmptyDatabase();
+    KamoSchemaBuilder *schema = [[KamoSchemaBuilder alloc] initWithDatabase:db];
+    [schema createTable:@"items" with:^(KamoTableBuilder *table) {
+        [table increments:@"id"];
+        [[table string:@"sku" length:32] unique];
+        [[table decimal:@"price" precision:10 scale:2] defaultTo:@0];
+        [[table date:@"available_on"] nullable];
+        [[table uuid:@"ref"] nullable];
+        [[table timestamp:@"seen_at"] defaultToRaw:@"CURRENT_TIMESTAMP"];
+        [[[table bigInteger:@"owner_id"] nullable] index];
+        [[table float:@"ratio"] defaultTo:@0.5];
+        [table unique:@[@"sku", @"ref"]];
+    }];
+    KTAssertTrue([schema hasTable:@"items"]);
+    KTAssertTrue([schema hasColumn:@"sku" inTable:@"items"]);
+    KTAssertFalse([schema hasColumn:@"nope" inTable:@"items"]);
+
+    NSArray *indexes = [[db query:@"SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'items' AND sql IS NOT NULL ORDER BY name"
+                           params:nil error:NULL] valueForKey:@"name"];
+    KTAssertEqualObjects(indexes, (@[@"items_owner_id_index", @"items_sku_ref_unique"]));
+
+    [db execute:@"INSERT INTO items (sku) VALUES ('A')" params:nil error:NULL];
+    NSDictionary *row = [[KamoQuery table:@"items" database:db] first];
+    KTAssertEqualObjects(row[@"price"], @0);
+    KTAssertEqualObjects(row[@"ratio"], @0.5);
+    KTAssertTrue([row[@"seen_at"] isKindOfClass:[NSString class]]);
+    KTAssertFalse([db execute:@"INSERT INTO items (sku) VALUES ('A')" params:nil error:NULL]);
+
+    [schema alterTable:@"items" with:^(KamoTableBuilder *table) {
+        [[table string:@"color"] defaultTo:@"red"];
+        [table renameColumn:@"ratio" to:@"share"];
+    }];
+    KTAssertTrue([schema hasColumn:@"color" inTable:@"items"]);
+    KTAssertTrue([schema hasColumn:@"share" inTable:@"items"]);
+
+    [schema renameTable:@"items" to:@"products"];
+    KTAssertTrue([schema hasTable:@"products"]);
+    [schema dropTableIfExists:@"items"];
+    [schema dropTable:@"products"];
+    KTAssertFalse([schema hasTable:@"products"]);
+}
+
+KAMO_TEST(SchemaRejectsInvalidDefinitions) {
+    KamoDatabase *db = EmptyDatabase();
+    KamoSchemaBuilder *schema = [[KamoSchemaBuilder alloc] initWithDatabase:db];
+    [schema createTable:@"things" with:^(KamoTableBuilder *table) { [table increments:@"id"]; }];
+
+    KTAssertThrows([schema alterTable:@"things" with:^(KamoTableBuilder *table) { [table string:@"required"]; }]);
+    KTAssertThrows([schema alterTable:@"things" with:^(KamoTableBuilder *table) { [[[table string:@"u"] nullable] unique]; }]);
+    KTAssertThrows([schema createTable:@"bad name" with:^(KamoTableBuilder *table) { [table increments:@"id"]; }]);
+    KTAssertThrows([schema createTable:@"x" with:^(KamoTableBuilder *table) { [table string:@"a;b"]; }]);
+    KTAssertThrows([schema createTable:@"x" with:^(KamoTableBuilder *table) {
+        [[[table integer:@"user_id"] references:@"users.id"] onDelete:@"explode"];
+    }]);
+    KTAssertThrows([schema createTable:@"x" with:^(KamoTableBuilder *table) {
+        [table increments:@"id"];
+        [[table integer:@"other"] primary];
+    }]);
+    KTAssertThrows([schema createTable:@"things" with:^(KamoTableBuilder *table) { [table increments:@"id"]; }]);
+    KTAssertNoThrow([schema createTableIfNotExists:@"things" with:^(KamoTableBuilder *table) { [table increments:@"id"]; }]);
+    KTAssertThrows([schema raw:@"NOT SQL"]);
+    KTAssertFalse([schema hasTable:@"x"]);
+
+    // Composite primary key.
+    [schema createTable:@"pairs" with:^(KamoTableBuilder *table) {
+        [table integer:@"a"];
+        [table integer:@"b"];
+        [table primary:@[@"a", @"b"]];
+    }];
+    [db execute:@"INSERT INTO pairs VALUES (1, 2)" params:nil error:NULL];
+    KTAssertFalse([db execute:@"INSERT INTO pairs VALUES (1, 2)" params:nil error:NULL]);
+}
+
+KAMO_TEST(SeedersRunInTransactions) {
+    ORMSetUpDatabase();
+    NSError *error = nil;
+    NSArray *names = [KamoSeeder runSeeders:[KamoSeeder discoverSeeders] database:[KamoDatabase defaultDatabase] error:&error];
+    KTAssertEqualObjects(names, (@[@"UsersSeeder", @"ZBrokenSeeder"]));
+    KTAssertEqual([[User query] count], 1);
+
+    ORMFailingMigrationEnabled = YES;
+    names = [KamoSeeder runSeeders:@[ZBrokenSeeder.class] database:[KamoDatabase defaultDatabase] error:&error];
+    ORMFailingMigrationEnabled = NO;
+    KTAssertNil(names);
+    KTAssertContains(error.localizedDescription, @"seeder exploded");
+    KTAssertNil([User findBy:@"email" value:@"partial@example.com"]);
+}
+
+KAMO_TEST(CommandsRunAgainstTheAppDatabase) {
+    NSString *root = [KamoTestTemporaryDirectory() stringByAppendingPathComponent:@"cmdapp"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:NULL];
+    [KamoDatabase setDefaultDatabase:nil];
+    [KamoDatabase setDefaultRootPath:nil];
+    unsetenv("DB_PATH");
+
+    KamoApplication *app = [KamoApplication new];
+    app.rootPath = root;
+    [KamoORM registerCommandsWithApplication:app];
+
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:run"]]), 0);
+    NSString *file = [root stringByAppendingPathComponent:@"database/app.sqlite3"];
+    KTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:file]);
+    KamoDatabase *db = [KamoDatabase defaultDatabase];
+    KTAssertEqualObjects(db.path, file);
+    KTAssertTrue([db tableExists:@"posts"]);
+
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:status"]]), 0);
+    KTAssertEqual(([app runWithArguments:@[@"app", @"db:seed", @"UsersSeeder"]]), 0);
+    KTAssertEqual([[User query] count], 1);
+    KTAssertEqual(([app runWithArguments:@[@"app", @"db:seed", @"NoSuchSeeder"]]), 1);
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:rollback"]]), 0);
+    KTAssertFalse([db tableExists:@"posts"]);
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:fresh", @"--seed"]]), 0);
+    KTAssertEqual([[User query] count], 1);
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:reset"]]), 0);
+    KTAssertFalse([db tableExists:@"users"]);
+
+    [KamoDatabase setDefaultDatabase:nil];
+}
