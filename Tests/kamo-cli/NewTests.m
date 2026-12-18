@@ -44,6 +44,10 @@ KAMO_TEST(NewCreatesApplication) {
     KTAssertContains(cmake, ([NSString stringWithFormat:@"set(KAMO_PATH \"%@\"", RepositoryRoot()]));
     KTAssertContains(cmake, @"set(KAMO_GIT_REF \"v1.2.0\"");
     KTAssertContains(cmake, @"find_package(Kamo CONFIG");
+    // An explicit checkout wins over an installed package.
+    NSRange checkout = [cmake rangeOfString:@"add_subdirectory(\"${kamo_path}\""];
+    NSRange package = [cmake rangeOfString:@"find_package(Kamo CONFIG"];
+    KTAssertTrue(checkout.location != NSNotFound && checkout.location < package.location);
     KTAssertContains(cmake, @"target_link_libraries(${PROJECT_NAME} PRIVATE Kamo::Kamo)");
     KTAssertEqualObjects(KamoCLIProjectName(root), @"blog");
     KTAssertEqualObjects(KamoCLIFindProjectRoot([root stringByAppendingPathComponent:@"app/Controllers"]), root);
@@ -139,4 +143,29 @@ KAMO_TEST(NewForceOverAnAppKeepsOneUsersMigration) {
     later.context.now = [KamoCLITestDate() dateByAddingTimeInterval:3600];
     KTAssertEqual(([later kamo:@[@"new", @"app", @"--force"]]), 0);
     KTAssertEqual(KamoCLIExistingMigrations([dir stringByAppendingPathComponent:@"app"], @"CreateUsers").count, 1);
+}
+
+KAMO_TEST(NewKeepsRelativeKamoPathRelativeToTheApp) {
+    KTAssertEqualObjects(KamoCLIRelativePath(@"/a/b/c", @"/a/d"), @"../../d");
+    KTAssertEqualObjects(KamoCLIRelativePath(@"/a/b", @"/a/b"), @".");
+    KTAssertEqualObjects(KamoCLIRelativePath(@"/a", @"/a/b/c"), @"b/c");
+    KTAssertEqualObjects(KamoCLIRelativePath(@"/a/./b/../c/", @"/a/d"), @"../d");
+
+    // A fake checkout next to the app's parent: <dir>/kamo and <dir>/examples/blog.
+    NSString *dir = KamoCLITestDirectory(@"new-relative");
+    NSString *kamo = [dir stringByAppendingPathComponent:@"kamo"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:[kamo stringByAppendingPathComponent:@"Sources/Kamo"]
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    [@"" writeToFile:[kamo stringByAppendingPathComponent:@"Sources/Kamo/Kamo.h"] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    NSString *examples = [dir stringByAppendingPathComponent:@"examples"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:examples withIntermediateDirectories:YES attributes:nil error:NULL];
+
+    KamoCLITestRun *run = [KamoCLITestRun runIn:examples];
+    KTAssertEqual(([run kamo:@[@"new", @"blog", @"--kamo-path", @"../kamo"]]), 0);
+    KTAssertContains(KamoCLITestRead(examples, @"blog/CMakeLists.txt"), @"set(KAMO_PATH \"../../kamo\"");
+    KTAssertContains(KamoCLITestRead(examples, @"blog/main.m"), @"return KamoApplicationMain(argc, argv, ^(KamoApplication *app) {");
+
+    KamoCLITestRun *absolute = [KamoCLITestRun runIn:examples];
+    KTAssertEqual(([absolute kamo:@[@"new", @"shop", @"--kamo-path", kamo]]), 0);
+    KTAssertContains(KamoCLITestRead(examples, @"shop/CMakeLists.txt"), ([NSString stringWithFormat:@"set(KAMO_PATH \"%@\"", kamo]));
 }

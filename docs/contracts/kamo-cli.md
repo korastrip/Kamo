@@ -30,13 +30,15 @@ overwrites files with the same names.
 
 | Option | |
 |---|---|
-| `--kamo-path <dir>` | Build against a local Kamo checkout (must contain `Sources/Kamo/Kamo.h`). Stored as the default of the `KAMO_PATH` cache variable. |
+| `--kamo-path <dir>` | Build against a local Kamo checkout (must contain `Sources/Kamo/Kamo.h`). Stored as the default of the `KAMO_PATH` cache variable: absolute if given absolute, otherwise relative to the app directory (`kamo new blog --kamo-path ..` run from `Examples/` stores `../..`), which the generated `CMakeLists.txt` resolves against itself. |
 | `--kamo-ref <ref>` | Git tag or branch fetched from GitHub when needed (default `main`). |
 | `-f, --force` | Write into a non-empty directory. |
 
 The generated `CMakeLists.txt` (CMake 3.24+) finds Kamo in this order:
-`find_package(Kamo CONFIG)` (installed), else `add_subdirectory(KAMO_PATH)`,
-else `FetchContent` of https://github.com/korastrip/Kamo at `KAMO_GIT_REF`.
+`add_subdirectory(KAMO_PATH)` when `KAMO_PATH` is set (configuring fails if it
+is not a Kamo checkout), else `find_package(Kamo CONFIG)` (installed), else
+`FetchContent` of https://github.com/korastrip/Kamo at `KAMO_GIT_REF`.
+`-DKAMO_PATH=` switches an app made with `--kamo-path` back to the last two.
 Every `.m` under `main.m`, `start/`, `app/` and `database/` is compiled into
 one executable linked with `Kamo::Kamo`, with the project root on the include
 path (`#import "app/Models/User.h"`).
@@ -59,9 +61,11 @@ resources/css/app.css              Tailwind entry (optional)
 public/css/app.css  public/favicon.svg  public/robots.txt
 ```
 
-`main.m` calls `[app useViews]` (global `appName`),
-`[KamoORM registerCommandsWithApplication:app]`, `KamoRegisterMiddleware(app)`,
-`KamoRegisterRoutes(app.router)` and `runWithArguments:`.
+`main.m` returns `KamoApplicationMain(argc, argv, boot)`; the boot block calls
+`[app useViews]` (global `appName`), `[KamoORM
+registerCommandsWithApplication:app]`, `KamoRegisterMiddleware(app)` and
+`KamoRegisterRoutes(app.router)`. An exception while booting prints `error:
+<name>: <reason>` and exits 1.
 
 `.env` gets a fresh `APP_KEY`; `.env.example` has it empty. Both list
 `KAMO_ENV`, `HOST` (127.0.0.1 in development), `PORT`, `APP_KEY`, `APP_DEBUG`,

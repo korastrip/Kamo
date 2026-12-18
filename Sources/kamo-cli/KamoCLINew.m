@@ -74,6 +74,38 @@ NSArray<KamoCLIFile *> *KamoCLINewProjectFiles(KamoCLINewOptions *options) {
     return files;
 }
 
+// Resolves "." and ".." without touching the file system:
+// -stringByStandardizingPath drops "/private" from paths that exist on macOS,
+// so an existing and a not-yet-created path under /private/tmp would differ.
+static NSArray<NSString *> *KamoCLILexicalComponents(NSString *path) {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *part in path.pathComponents) {
+        if ([part isEqualToString:@"."] || (part.length > 1 && [part hasSuffix:@"/"])) continue;
+        if ([part isEqualToString:@".."]) {
+            if (parts.count > 1) [parts removeLastObject];
+            continue;
+        }
+        [parts addObject:part];
+    }
+    return parts;
+}
+
+NSString *KamoCLIRelativePath(NSString *from, NSString *to) {
+    NSArray<NSString *> *fromParts = KamoCLILexicalComponents(from);
+    NSArray<NSString *> *toParts = KamoCLILexicalComponents(to);
+    NSUInteger common = 0;
+    while (common < fromParts.count && common < toParts.count
+           && [fromParts[common] isEqualToString:toParts[common]]) {
+        common++;
+    }
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSUInteger i = common; i < fromParts.count; i++) {
+        if (![fromParts[i] isEqualToString:@"/"]) [parts addObject:@".."];
+    }
+    [parts addObjectsFromArray:[toParts subarrayWithRange:NSMakeRange(common, toParts.count - common)]];
+    return parts.count ? [parts componentsJoinedByString:@"/"] : @".";
+}
+
 #pragma mark new
 
 static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
@@ -95,13 +127,25 @@ static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
 
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *kamoPath = [arguments value:@"kamo-path"];
+    NSString *resolvedKamoPath = nil;
     if (kamoPath) {
         kamoPath = [context resolvePath:kamoPath];
         if (![fm fileExistsAtPath:[kamoPath stringByAppendingPathComponent:@"Sources/Kamo/Kamo.h"]]) {
             [context printError:@"--kamo-path %@ is not a Kamo checkout (Sources/Kamo/Kamo.h is missing).", kamoPath];
             return 2;
         }
-        options.kamoPath = kamoPath;
+        // A relative --kamo-path stays relative (to the app directory), so the
+        // app keeps building from another clone of the same tree.
+        NSString *given = [arguments value:@"kamo-path"];
+        BOOL relative = !given.stringByExpandingTildeInPath.isAbsolutePath;
+        if (relative) {
+            NSString *app = arguments.positional[0].stringByExpandingTildeInPath;
+            if (!app.isAbsolutePath) app = [context.workingDirectory stringByAppendingPathComponent:app];
+            options.kamoPath = KamoCLIRelativePath(app, [context.workingDirectory stringByAppendingPathComponent:given]);
+        } else {
+            options.kamoPath = kamoPath;
+        }
+        resolvedKamoPath = kamoPath;
     }
 
     BOOL force = [arguments flag:@"force"];
@@ -141,8 +185,8 @@ static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
     [context print:@"Creating %@ in %@\n", name, target];
     if (!KamoCLIWriteFiles(files, target, force, context)) return 1;
 
-    NSString *source = options.kamoPath
-        ? [NSString stringWithFormat:@"the checkout in %@", options.kamoPath]
+    NSString *source = resolvedKamoPath
+        ? [NSString stringWithFormat:@"the checkout in %@", resolvedKamoPath]
         : [NSString stringWithFormat:@"GitHub (%@) unless Kamo is installed", options.kamoRef];
     [context print:@"\n%@ Kamo comes from %@.\n\nNext steps:\n  cd %@\n  kamo migration:run\n  kamo serve --watch\n",
                    [context color:@"32" text:@"Done."], source, arguments.positional[0]];
