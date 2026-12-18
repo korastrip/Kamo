@@ -1,7 +1,14 @@
 #import "KamoHTTPUtilities.h"
+#import "KamoHTTPInternal.h"
 
-#include <time.h>
+#import <objc/runtime.h>
+
 #include <math.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
 #pragma mark Percent encoding
 
@@ -254,39 +261,233 @@ NSString *KamoBuildQueryString(NSDictionary<NSString *, id> *parameters) {
 
 #pragma mark Dates
 
+// Proleptic Gregorian UTC breakdown (Howard Hinnant's civil_from_days).
+// gmtime_r would do, but Apple's checks the time zone database under a global
+// lock on every call, which serializes the request path (Date header).
+static void KamoUTCTime(int64_t secs, struct tm *tm) {
+    int64_t days = secs / 86400, rem = secs % 86400;
+    if (rem < 0) {
+        rem += 86400;
+        days--;
+    }
+    memset(tm, 0, sizeof *tm);
+    tm->tm_hour = (int)(rem / 3600);
+    tm->tm_min = (int)(rem % 3600 / 60);
+    tm->tm_sec = (int)(rem % 60);
+    tm->tm_wday = (int)((days % 7 + 11) % 7); // 1970-01-01 was a Thursday
+    int64_t z = days + 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t mp = (5 * doy + 2) / 153;
+    int64_t month = mp < 10 ? mp + 3 : mp - 9;
+    int64_t year = yoe + era * 400 + (month <= 2);
+    tm->tm_year = (int)(year - 1900);
+    tm->tm_mon = (int)(month - 1);
+    tm->tm_mday = (int)(doy - (153 * mp + 2) / 5 + 1);
+    tm->tm_yday = 0;
+}
+
 static void KamoGMTime(NSDate *date, struct tm *tm, int *milliseconds) {
     double t = date.timeIntervalSince1970;
     double whole = floor(t);
-    time_t secs = (time_t)whole;
+    int64_t secs = (int64_t)whole;
     if (milliseconds) {
         int ms = (int)llround((t - whole) * 1000.0);
         if (ms >= 1000) { ms = 0; secs += 1; }
         *milliseconds = ms;
     }
-    gmtime_r(&secs, tm);
+    KamoUTCTime(secs, tm);
+}
+
+static char *KamoPutDigits(char *p, int value, int width) {
+    for (int i = width - 1; i >= 0; i--) {
+        p[i] = (char)('0' + value % 10);
+        value /= 10;
+    }
+    return p + width;
+}
+
+// Writes the 29 bytes of an IMF-fixdate. NO if the year needs more than 4 digits.
+static BOOL KamoFormatHTTPDate(const struct tm *tm, char out[29]) {
+    static const char days[] = "SunMonTueWedThuFriSat";
+    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    int year = tm->tm_year + 1900;
+    if (year < 0 || year > 9999) return NO;
+    char *p = out;
+    memcpy(p, days + 3 * (tm->tm_wday % 7), 3); p += 3;
+    *p++ = ','; *p++ = ' ';
+    p = KamoPutDigits(p, tm->tm_mday, 2); *p++ = ' ';
+    memcpy(p, months + 3 * (tm->tm_mon % 12), 3); p += 3;
+    *p++ = ' ';
+    p = KamoPutDigits(p, year, 4); *p++ = ' ';
+    p = KamoPutDigits(p, tm->tm_hour, 2); *p++ = ':';
+    p = KamoPutDigits(p, tm->tm_min, 2); *p++ = ':';
+    p = KamoPutDigits(p, tm->tm_sec, 2);
+    memcpy(p, " GMT", 4);
+    return YES;
+}
+
+static NSString *KamoASCIIString(const char *bytes, NSUInteger length) {
+    return [[NSString alloc] initWithBytes:bytes length:length encoding:NSASCIIStringEncoding];
 }
 
 NSString *KamoHTTPDateString(NSDate *date) {
-    static const char *days[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-    static const char *months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
     struct tm tm;
     KamoGMTime(date, &tm, NULL);
     char buf[64];
+    if (KamoFormatHTTPDate(&tm, buf)) return KamoASCIIString(buf, 29);
+    static const char *days[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    static const char *months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
     snprintf(buf, sizeof buf, "%s, %02d %s %04d %02d:%02d:%02d GMT",
              days[tm.tm_wday % 7], tm.tm_mday, months[tm.tm_mon % 12], tm.tm_year + 1900,
              tm.tm_hour, tm.tm_min, tm.tm_sec);
     return [NSString stringWithUTF8String:buf];
 }
 
+void KamoCurrentHTTPDate(int64_t now, char out[29]) {
+    // One formatted date per thread and second: no shared state, no lock.
+    static __thread int64_t cachedSecond = INT64_MIN;
+    static __thread char cached[29];
+    if (now != cachedSecond) {
+        struct tm tm;
+        KamoUTCTime(now, &tm);
+        if (!KamoFormatHTTPDate(&tm, cached)) {
+            NSString *fallback = KamoHTTPDateString([NSDate dateWithTimeIntervalSince1970:(double)now]);
+            memset(cached, ' ', sizeof cached);
+            memcpy(cached, fallback.UTF8String, MIN(strlen(fallback.UTF8String), sizeof cached));
+        }
+        cachedSecond = now;
+    }
+    memcpy(out, cached, sizeof cached);
+}
+
 NSString *KamoISO8601String(NSDate *date) {
     struct tm tm;
     int ms = 0;
     KamoGMTime(date, &tm, &ms);
+    int year = tm.tm_year + 1900;
     char buf[64];
+    if (year >= 0 && year <= 9999) {
+        char *p = buf;
+        p = KamoPutDigits(p, year, 4); *p++ = '-';
+        p = KamoPutDigits(p, tm.tm_mon + 1, 2); *p++ = '-';
+        p = KamoPutDigits(p, tm.tm_mday, 2); *p++ = 'T';
+        p = KamoPutDigits(p, tm.tm_hour, 2); *p++ = ':';
+        p = KamoPutDigits(p, tm.tm_min, 2); *p++ = ':';
+        p = KamoPutDigits(p, tm.tm_sec, 2); *p++ = '.';
+        p = KamoPutDigits(p, ms, 3); *p++ = 'Z';
+        return KamoASCIIString(buf, (NSUInteger)(p - buf));
+    }
     snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ",
-             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, ms);
+             year, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, ms);
     return [NSString stringWithUTF8String:buf];
+}
+
+#pragma mark HTML escaping
+
+static BOOL KamoIsHTMLSpecial(unichar c) {
+    return c == '&' || c == '<' || c == '>' || c == '"' || c == '\'';
+}
+
+// Scans the UTF-16 units directly: -rangeOfCharacterFromSet: and repeated
+// -appendString: calls cost more than the escaping itself.
+NSString *KamoEscapeHTMLText(NSString *string) {
+    NSUInteger length = string.length;
+    if (length == 0) return string;
+    unichar stackBuffer[512];
+    unichar *chars = length <= 512 ? stackBuffer : malloc(length * sizeof(unichar));
+    if (chars == NULL) return string;
+    [string getCharacters:chars range:NSMakeRange(0, length)];
+    NSUInteger first = 0;
+    while (first < length && !KamoIsHTMLSpecial(chars[first])) first++;
+    if (first == length) {
+        if (chars != stackBuffer) free(chars);
+        return string;
+    }
+    unichar *out = malloc(length * 6 * sizeof(unichar));
+    if (out == NULL) {
+        if (chars != stackBuffer) free(chars);
+        return string;
+    }
+    memcpy(out, chars, first * sizeof(unichar));
+    NSUInteger n = first;
+    for (NSUInteger i = first; i < length; i++) {
+        const char *entity;
+        switch (chars[i]) {
+            case '&': entity = "&amp;"; break;
+            case '<': entity = "&lt;"; break;
+            case '>': entity = "&gt;"; break;
+            case '"': entity = "&quot;"; break;
+            case '\'': entity = "&#39;"; break;
+            default: out[n++] = chars[i]; continue;
+        }
+        for (const char *p = entity; *p; p++) out[n++] = (unichar)*p;
+    }
+    if (chars != stackBuffer) free(chars);
+    return [[NSString alloc] initWithCharactersNoCopy:out length:n freeWhenDone:YES];
+}
+
+#pragma mark Protocol conformance
+
+// Open-addressing table of immutable entries, published with a CAS and never
+// freed: readers need no lock. When a probe run is full the answer is
+// computed without caching.
+typedef struct {
+    Class cls;
+    __unsafe_unretained Protocol *protocol;
+    BOOL ask;       // the class overrides -conformsToProtocol:
+    BOOL conforms;
+} KamoConformanceEntry;
+
+enum { KamoConformanceSlots = 4096, KamoConformanceProbes = 16 };
+static _Atomic(KamoConformanceEntry *) KamoConformanceTable[KamoConformanceSlots];
+
+static KamoConformanceEntry *KamoNewConformanceEntry(id object, Class cls, Protocol *protocol) {
+    KamoConformanceEntry *entry = calloc(1, sizeof *entry);
+    if (entry == NULL) return NULL;
+    entry->cls = cls;
+    entry->protocol = protocol;
+    SEL selector = @selector(conformsToProtocol:);
+    entry->ask = class_isMetaClass(cls) ||
+                 class_getMethodImplementation(cls, selector) !=
+                     class_getMethodImplementation([NSObject class], selector);
+    entry->conforms = entry->ask ? NO : [object conformsToProtocol:protocol];
+    return entry;
+}
+
+BOOL KamoConformsToProtocol(__unsafe_unretained id object, __unsafe_unretained Protocol *protocol) {
+    if (object == nil || protocol == nil) return NO;
+    Class cls = object_getClass(object);
+    uint64_t hash = ((uint64_t)(uintptr_t)cls * 0x9E3779B97F4A7C15ULL) ^
+                    ((uint64_t)(uintptr_t)(__bridge void *)protocol >> 3);
+    hash ^= hash >> 29;
+    KamoConformanceEntry *created = NULL;
+    for (unsigned i = 0; i < KamoConformanceProbes; i++) {
+        _Atomic(KamoConformanceEntry *) *slot = &KamoConformanceTable[(hash + i) & (KamoConformanceSlots - 1)];
+        KamoConformanceEntry *entry = atomic_load_explicit(slot, memory_order_acquire);
+        if (entry == NULL) {
+            if (created == NULL) created = KamoNewConformanceEntry(object, cls, protocol);
+            if (created == NULL) break;
+            KamoConformanceEntry *expected = NULL;
+            if (atomic_compare_exchange_strong_explicit(slot, &expected, created,
+                                                        memory_order_acq_rel, memory_order_acquire)) {
+                entry = created;
+                created = NULL;
+            } else {
+                entry = expected;
+            }
+        }
+        if (entry->cls == cls && entry->protocol == protocol) {
+            BOOL ask = entry->ask, conforms = entry->conforms;
+            free(created);
+            return ask ? [object conformsToProtocol:protocol] : conforms;
+        }
+    }
+    free(created);
+    return [object conformsToProtocol:protocol];
 }
 
 #pragma mark MIME types

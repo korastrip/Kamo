@@ -29,6 +29,14 @@ NSString *KamoBuildQueryString(NSDictionary<NSString *, id> *parameters);
 /// locale-independent.
 NSString *KamoHTTPDateString(NSDate *date);
 
+/// Same answer as `[object conformsToProtocol:protocol]` (NO for nil), cached
+/// per class so the request path does not take the Objective-C runtime lock
+/// (class_conformsToProtocol locks it on every call). Lock-free and
+/// thread-safe. Classes that override -conformsToProtocol: (NSProxy...) are
+/// always asked. Conformance added at run time with class_addProtocol after
+/// the first call for that class and protocol is not seen.
+BOOL KamoConformsToProtocol(__unsafe_unretained id _Nullable object, __unsafe_unretained Protocol *protocol);
+
 /// ISO-8601 in UTC with milliseconds, like JavaScript's Date#toJSON:
 /// "2026-12-18T20:30:00.000Z". Used by -[KamoResponse json:] for NSDate.
 NSString *KamoISO8601String(NSDate *date);

@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -24,6 +25,30 @@ static const int KamoSendFlags = 0; // SO_NOSIGPIPE is set on the socket instead
 enum { KamoReadChunk = 64 * 1024 };
 static const size_t KamoMaxReadPerEvent = 1024 * 1024;
 static const NSTimeInterval KamoLingerTimeout = 2;
+
+// One read buffer per thread, reused by every connection that thread serves:
+// a 64 KiB malloc per read event takes the allocator's large-block lock.
+// Heap, not stack: GCD worker threads have small stacks and the handler runs
+// below the reading frame.
+static pthread_key_t KamoReadBufferKey;
+
+static void KamoCreateReadBufferKey(void) {
+    pthread_key_create(&KamoReadBufferKey, free);
+}
+
+static char *KamoThreadReadBuffer(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, KamoCreateReadBufferKey);
+    char *buffer = pthread_getspecific(KamoReadBufferKey);
+    if (buffer == NULL) {
+        buffer = malloc(KamoReadChunk);
+        if (buffer && pthread_setspecific(KamoReadBufferKey, buffer) != 0) {
+            free(buffer);
+            buffer = NULL;
+        }
+    }
+    return buffer;
+}
 
 static double KamoMonotonicNow(void) {
     struct timespec ts;
@@ -143,9 +168,19 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
         self->_readSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, self->_queue);
         self->_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self->_queue);
         // These blocks keep the connection alive until both sources are cancelled.
-        dispatch_source_set_event_handler(self->_readSource, ^{ [self onReadable]; });
+        // Each event drains its own pool: libdispatch on Linux has none, so
+        // objects autoreleased outside the handler's pool would pile up.
+        dispatch_source_set_event_handler(self->_readSource, ^{
+            @autoreleasepool {
+                [self onReadable];
+            }
+        });
         dispatch_source_set_cancel_handler(self->_readSource, ^{ close(fd); });
-        dispatch_source_set_event_handler(self->_timer, ^{ [self onTimer]; });
+        dispatch_source_set_event_handler(self->_timer, ^{
+            @autoreleasepool {
+                [self onTimer];
+            }
+        });
         [self armTimer:self->_keepAliveTimeout];
         dispatch_resume(self->_timer);
         dispatch_resume(self->_readSource);
@@ -180,8 +215,7 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
 
 - (void)onReadable {
     if (_closed) return;
-    // Heap buffers: GCD worker threads have small stacks and the handler runs below this frame.
-    char *buffer = malloc(KamoReadChunk);
+    char *buffer = KamoThreadReadBuffer();
     if (buffer == NULL) { [self closeNow]; return; }
     size_t total = 0;
     while (total < KamoMaxReadPerEvent) {
@@ -194,11 +228,9 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
         if (n == 0) { _eof = YES; break; }
         if (errno == EINTR) continue;
         if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-        free(buffer);
         [self closeNow];
         return;
     }
-    free(buffer);
     if (_lingering) {
         if (_eof) [self closeNow];
         return;
@@ -293,7 +325,7 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
                                                                keepAlive:keepAlive];
             BOOL ok = KamoWriteAll(_fd, headData.bytes, headData.length, _readTimeout);
             if (ok && !head) {
-                char *buffer = malloc(KamoReadChunk);
+                char *buffer = KamoThreadReadBuffer();
                 ok = buffer != NULL;
                 off_t left = st.st_size;
                 while (ok && left > 0) {
@@ -303,7 +335,6 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
                     ok = KamoWriteAll(_fd, buffer, (size_t)n, _readTimeout);
                     left -= n;
                 }
-                free(buffer);
             }
             close(file);
             return ok;
@@ -477,7 +508,11 @@ static NSError *KamoPOSIXError(int code, NSString *what) {
     dispatch_semaphore_t closed = dispatch_semaphore_create(0);
     dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, _acceptQueue);
     __weak KamoServer *weakSelf = self;
-    dispatch_source_set_event_handler(source, ^{ [weakSelf acceptConnectionsOnSocket:fd]; });
+    dispatch_source_set_event_handler(source, ^{
+        @autoreleasepool {
+            [weakSelf acceptConnectionsOnSocket:fd];
+        }
+    });
     dispatch_source_set_cancel_handler(source, ^{
         close(fd);
         dispatch_semaphore_signal(closed);

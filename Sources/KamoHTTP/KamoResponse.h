@@ -14,7 +14,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface KamoResponse : NSObject
 
 /// The request this response answers. Used by -negotiate: and -back.
-@property (nonatomic, weak, nullable) KamoRequest *request;
+/// Strong (a request never references its response): a weak reference would
+/// take the runtime's weak-table locks on every request.
+@property (nonatomic, strong, nullable) KamoRequest *request;
 
 @property (nonatomic) NSInteger statusCode;
 /// Header name -> value, case preserved. Use -header:value: to set.

@@ -1,37 +1,64 @@
 #import "KamoCookie.h"
 #import "KamoHTTPUtilities.h"
 
+#include <stdlib.h>
+#include <string.h>
+
 // RFC 6265 cookie-octet, minus '%' which we use as the escape character.
 static BOOL KamoIsCookieOctet(unsigned char c) {
     return c == 0x21 || (c >= 0x23 && c <= 0x2B && c != '%') || (c >= 0x2D && c <= 0x3A) ||
            (c >= 0x3C && c <= 0x5B) || (c >= 0x5D && c <= 0x7E);
 }
 
+// Built as bytes, not with -appendFormat:, which goes through vfprintf and
+// its global locale lock on Apple platforms (once per byte here).
 static NSString *KamoEncodeCookieValue(NSString *value) {
     static const char hex[] = "0123456789ABCDEF";
     NSData *utf8 = [value dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
     const unsigned char *bytes = utf8.bytes;
-    NSMutableString *out = [NSMutableString stringWithCapacity:utf8.length];
-    for (NSUInteger i = 0; i < utf8.length; i++) {
+    NSUInteger length = utf8.length;
+    char *out = malloc(length * 3 + 1);
+    if (out == NULL) return @"";
+    NSUInteger n = 0;
+    for (NSUInteger i = 0; i < length; i++) {
         unsigned char c = bytes[i];
         if (KamoIsCookieOctet(c)) {
-            [out appendFormat:@"%c", c];
+            out[n++] = (char)c;
         } else {
-            [out appendFormat:@"%%%c%c", hex[c >> 4], hex[c & 15]];
+            out[n++] = '%';
+            out[n++] = hex[c >> 4];
+            out[n++] = hex[c & 15];
         }
     }
-    return out;
+    return [[NSString alloc] initWithBytesNoCopy:out length:n encoding:NSASCIIStringEncoding freeWhenDone:YES];
 }
 
 // Attribute values must not be able to inject other attributes or headers.
 static NSString *KamoSanitizeAttribute(NSString *value) {
-    NSMutableString *out = [NSMutableString stringWithCapacity:value.length];
-    for (NSUInteger i = 0; i < value.length; i++) {
-        unichar c = [value characterAtIndex:i];
+    NSUInteger length = value.length;
+    unichar *chars = malloc((length + 1) * sizeof(unichar));
+    if (chars == NULL) return @"";
+    [value getCharacters:chars range:NSMakeRange(0, length)];
+    NSUInteger n = 0;
+    for (NSUInteger i = 0; i < length; i++) {
+        unichar c = chars[i];
         if (c == ';' || c == '\r' || c == '\n' || c < 0x20 || c == 0x7F) continue;
-        [out appendFormat:@"%C", c];
+        chars[n++] = c;
     }
-    return out;
+    return [[NSString alloc] initWithCharactersNoCopy:chars length:n freeWhenDone:YES];
+}
+
+static NSString *KamoDecimalString(long long value) {
+    char digits[24];
+    char *p = digits + sizeof digits;
+    unsigned long long magnitude = value < 0 ? 0ULL - (unsigned long long)value : (unsigned long long)value;
+    do {
+        *--p = (char)('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude);
+    if (value < 0) *--p = '-';
+    return [[NSString alloc] initWithBytes:p length:(NSUInteger)(digits + sizeof digits - p)
+                                  encoding:NSASCIIStringEncoding];
 }
 
 @implementation KamoCookie
@@ -55,28 +82,50 @@ static NSString *KamoSanitizeAttribute(NSString *value) {
 }
 
 - (NSString *)headerValue {
-    NSMutableString *out = [NSMutableString string];
-    NSMutableString *name = [NSMutableString string];
-    for (NSUInteger i = 0; i < self.name.length; i++) {
-        unichar c = [self.name characterAtIndex:i];
-        if (c > 0x20 && c < 0x7F && !strchr("()<>@,;:\\\"/[]?={}", (int)c)) [name appendFormat:@"%C", c];
+    NSMutableString *out = [NSMutableString stringWithCapacity:128];
+    NSString *cookieName = self.name ?: @"";
+    NSUInteger nameLength = cookieName.length;
+    unichar *nameChars = malloc((nameLength + 1) * sizeof(unichar));
+    NSUInteger kept = 0;
+    if (nameChars) {
+        [cookieName getCharacters:nameChars range:NSMakeRange(0, nameLength)];
+        for (NSUInteger i = 0; i < nameLength; i++) {
+            unichar c = nameChars[i];
+            if (c > 0x20 && c < 0x7F && !strchr("()<>@,;:\\\"/[]?={}", (int)c)) nameChars[kept++] = c;
+        }
+        [out appendString:[[NSString alloc] initWithCharactersNoCopy:nameChars length:kept freeWhenDone:YES]];
     }
-    [out appendFormat:@"%@=%@", name, KamoEncodeCookieValue(self.value ?: @"")];
-    if (self.path.length) [out appendFormat:@"; Path=%@", KamoSanitizeAttribute(self.path)];
-    if (self.domain.length) [out appendFormat:@"; Domain=%@", KamoSanitizeAttribute(self.domain)];
+    [out appendString:@"="];
+    [out appendString:KamoEncodeCookieValue(self.value ?: @"")];
+    if (self.path.length) {
+        [out appendString:@"; Path="];
+        [out appendString:KamoSanitizeAttribute(self.path)];
+    }
+    if (self.domain.length) {
+        [out appendString:@"; Domain="];
+        [out appendString:KamoSanitizeAttribute(self.domain)];
+    }
     if (self.maxAge != nil) {
         long long maxAge = self.maxAge.longLongValue;
-        [out appendFormat:@"; Max-Age=%lld", maxAge > 0 ? maxAge : 0];
+        [out appendString:@"; Max-Age="];
+        [out appendString:KamoDecimalString(maxAge > 0 ? maxAge : 0)];
         if (self.expires == nil) {
             NSDate *expires = maxAge > 0 ? [NSDate dateWithTimeIntervalSinceNow:(NSTimeInterval)maxAge]
                                          : [NSDate dateWithTimeIntervalSince1970:0];
-            [out appendFormat:@"; Expires=%@", KamoHTTPDateString(expires)];
+            [out appendString:@"; Expires="];
+            [out appendString:KamoHTTPDateString(expires)];
         }
     }
-    if (self.expires != nil) [out appendFormat:@"; Expires=%@", KamoHTTPDateString(self.expires)];
+    if (self.expires != nil) {
+        [out appendString:@"; Expires="];
+        [out appendString:KamoHTTPDateString(self.expires)];
+    }
     if (self.secure) [out appendString:@"; Secure"];
     if (self.httpOnly) [out appendString:@"; HttpOnly"];
-    if (self.sameSite.length) [out appendFormat:@"; SameSite=%@", KamoSanitizeAttribute(self.sameSite)];
+    if (self.sameSite.length) {
+        [out appendString:@"; SameSite="];
+        [out appendString:KamoSanitizeAttribute(self.sameSite)];
+    }
     return out;
 }
 

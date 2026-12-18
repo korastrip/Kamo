@@ -96,6 +96,10 @@ An untouched file input (empty filename, no content) is skipped.
 [[[res status:201] header:@"X-Id" value:@"7"] json:post];
 ```
 
+`res.request` (used by `negotiate:` and `back:`) is a strong reference: a
+request never references its response, and a weak one would take the runtime's
+weak-table locks on every request.
+
 `send:` picks the representation from the value:
 
 - `NSData` becomes `application/octet-stream`, unless a Content-Type was already set.
@@ -211,8 +215,16 @@ KamoPercentEncode(@"a b/c");             // "a%20b%2Fc" (only unreserved charact
 KamoPercentDecode(@"a+b%21", YES);        // "a b!" (never fails)
 KamoParseQueryString(@"a[]=1&u[n]=x");    // same rules as req.query
 KamoBuildQueryString(@{ @"page": @2, @"tags": @[ @"a" ] });  // "page=2&tags%5B%5D=a" (sorted keys)
-KamoHTTPDateString(date);                 // "Sun, 06 Nov 1994 08:49:37 GMT"
+KamoHTTPDateString(date);                 // "Sun, 06 Nov 1994 08:49:37 GMT" (no gmtime, no lock)
 KamoISO8601String(date);                  // "1994-11-06T08:49:37.000Z"
 KamoMIMETypeForPath(@"app.css");          // "text/css; charset=utf-8"
 KamoParseHeaderParameters(@"form-data; name=\"x\"", &params);
 ```
+
+`KamoConformsToProtocol(object, @protocol(P))` answers like
+`[object conformsToProtocol:@protocol(P)]` but caches the answer per class in a
+lock-free table: `-conformsToProtocol:` takes the Objective-C runtime lock on
+every call, which serializes concurrent requests. Kamo uses it on the request
+path (`send:`, `json:`, templates). Classes that override `-conformsToProtocol:`
+(proxies) are always asked; a protocol added with `class_addProtocol` after the
+first question about that class is not seen.

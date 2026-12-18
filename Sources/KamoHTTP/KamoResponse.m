@@ -1,8 +1,12 @@
 #import "KamoResponse.h"
 #import "KamoRequest.h"
 #import "KamoHTTPUtilities.h"
+#import "KamoHTTPInternal.h"
 
 #include <math.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
 
 static NSString *const KamoJSONType = @"application/json; charset=utf-8";
 static NSString *const KamoHTMLType = @"text/html; charset=utf-8";
@@ -29,7 +33,7 @@ static id KamoJSONSafe(id value, NSUInteger depth) {
         }
         return value;
     }
-    if ([value conformsToProtocol:@protocol(KamoJSONRepresentable)]) {
+    if (KamoConformsToProtocol(value, @protocol(KamoJSONRepresentable))) {
         return KamoJSONSafe([value JSONRepresentation], depth + 1);
     }
     if ([value isKindOfClass:[NSDictionary class]]) {
@@ -64,7 +68,7 @@ static id KamoPlistSafe(id value, NSUInteger depth) {
         }
         return value;
     }
-    if ([value conformsToProtocol:@protocol(KamoJSONRepresentable)]) {
+    if (KamoConformsToProtocol(value, @protocol(KamoJSONRepresentable))) {
         return KamoPlistSafe([value JSONRepresentation], depth + 1);
     }
     if ([value isKindOfClass:[NSDictionary class]]) {
@@ -193,11 +197,11 @@ static NSData *KamoJSONData(id object) {
         NSString *trimmed = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         NSString *type = hasType ? nil : ([trimmed hasPrefix:@"<"] ? KamoHTMLType : KamoTextType);
         [self setBodyData:[value dataUsingEncoding:NSUTF8StringEncoding] type:type];
-    } else if ([value conformsToProtocol:@protocol(KamoRenderable)]) {
+    } else if (KamoConformsToProtocol(value, @protocol(KamoRenderable))) {
         [self html:value];
     } else if ([value isKindOfClass:[NSDictionary class]] || [value isKindOfClass:[NSArray class]] ||
                [value isKindOfClass:[NSNumber class]] || [value isKindOfClass:[NSDate class]] ||
-               [value conformsToProtocol:@protocol(KamoJSONRepresentable)]) {
+               KamoConformsToProtocol(value, @protocol(KamoJSONRepresentable))) {
         [self negotiate:value];
     } else {
         [self setBodyData:[[value description] dataUsingEncoding:NSUTF8StringEncoding]
@@ -211,7 +215,7 @@ static NSData *KamoJSONData(id object) {
 
 - (void)html:(id)html {
     NSString *string;
-    if ([html conformsToProtocol:@protocol(KamoRenderable)]) string = [html renderHTML];
+    if (KamoConformsToProtocol(html, @protocol(KamoRenderable))) string = [html renderHTML];
     else if ([html isKindOfClass:[NSString class]]) string = html;
     else string = [html description];
     [self setBodyData:[string ?: @"" dataUsingEncoding:NSUTF8StringEncoding] type:KamoHTMLType];
@@ -325,12 +329,14 @@ static NSData *KamoJSONData(id object) {
 }
 
 - (void)setCookie:(KamoCookie *)cookie {
-    NSIndexSet *same = [_cookies indexesOfObjectsPassingTest:^BOOL(KamoCookie *c, NSUInteger idx, BOOL *stop) {
-        return [c.name isEqualToString:cookie.name] &&
-               (c.path == cookie.path || [c.path isEqualToString:cookie.path]) &&
-               (c.domain == cookie.domain || [c.domain isEqualToString:cookie.domain]);
-    }];
-    [_cookies removeObjectsAtIndexes:same];
+    for (NSUInteger i = _cookies.count; i-- > 0;) {
+        KamoCookie *c = _cookies[i];
+        if ([c.name isEqualToString:cookie.name] &&
+            (c.path == cookie.path || [c.path isEqualToString:cookie.path]) &&
+            (c.domain == cookie.domain || [c.domain isEqualToString:cookie.domain])) {
+            [_cookies removeObjectAtIndex:i];
+        }
+    }
     [_cookies addObject:cookie];
 }
 
@@ -343,21 +349,62 @@ static NSData *KamoJSONData(id object) {
 
 #pragma mark Wire format
 
-static NSString *KamoCleanHeaderValue(NSString *value) {
-    if ([value rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location == NSNotFound) return value;
-    NSMutableString *out = [NSMutableString stringWithCapacity:value.length];
-    for (NSUInteger i = 0; i < value.length; i++) {
-        unichar c = [value characterAtIndex:i];
-        if (c != '\r' && c != '\n' && c != 0x85 && c != 0x2028 && c != 0x2029) [out appendFormat:@"%C", c];
-    }
-    return out;
+// The head is built as bytes: -appendFormat: goes through vfprintf, which
+// takes a global locale lock on Apple platforms.
+static void KamoAppendBytes(NSMutableData *out, const char *bytes, size_t length) {
+    [out appendBytes:bytes length:length];
 }
 
-static BOOL KamoIsValidHeaderName(NSString *name) {
-    if (name.length == 0) return NO;
-    for (NSUInteger i = 0; i < name.length; i++) {
-        unichar c = [name characterAtIndex:i];
-        if (c <= 0x20 || c >= 0x7F || strchr("()<>@,;:\\\"/[]?={}", (int)c)) return NO;
+static void KamoAppendLiteral(NSMutableData *out, const char *literal) {
+    [out appendBytes:literal length:strlen(literal)];
+}
+
+static void KamoAppendUnsigned(NSMutableData *out, unsigned long long value) {
+    char digits[24];
+    char *p = digits + sizeof digits;
+    do {
+        *--p = (char)('0' + value % 10);
+        value /= 10;
+    } while (value);
+    [out appendBytes:p length:(NSUInteger)(digits + sizeof digits - p)];
+}
+
+static const char *KamoUTF8(NSString *string, NSData *__strong *storage) {
+    const char *bytes = string.UTF8String;
+    if (bytes) return bytes;
+    // Lone surrogates: same lossy conversion as before.
+    NSMutableData *data = [[string dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES] mutableCopy];
+    [data appendBytes:"" length:1];
+    *storage = data;
+    return data.bytes;
+}
+
+// Appends a header value without CR, LF, NEL, LS and PS (response splitting).
+static void KamoAppendHeaderValue(NSMutableData *out, NSString *value) {
+    NSData *storage = nil;
+    const unsigned char *bytes = (const unsigned char *)KamoUTF8(value ?: @"", &storage);
+    size_t length = strlen((const char *)bytes), start = 0, i = 0;
+    while (i < length) {
+        size_t skip = 0;
+        if (bytes[i] == '\r' || bytes[i] == '\n') skip = 1;
+        else if (bytes[i] == 0xC2 && i + 1 < length && bytes[i + 1] == 0x85) skip = 2;
+        else if (bytes[i] == 0xE2 && i + 2 < length && bytes[i + 1] == 0x80 &&
+                 (bytes[i + 2] == 0xA8 || bytes[i + 2] == 0xA9)) skip = 3;
+        if (skip == 0) {
+            i++;
+            continue;
+        }
+        if (i > start) KamoAppendBytes(out, (const char *)bytes + start, i - start);
+        i += skip;
+        start = i;
+    }
+    if (length > start) KamoAppendBytes(out, (const char *)bytes + start, length - start);
+}
+
+static BOOL KamoIsValidHeaderName(const char *name) {
+    if (name == NULL || *name == 0) return NO;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+        if (*p <= 0x20 || *p >= 0x7F || strchr("()<>@,;:\\\"/[]?={}", (int)*p)) return NO;
     }
     return YES;
 }
@@ -365,30 +412,53 @@ static BOOL KamoIsValidHeaderName(NSString *name) {
 - (NSData *)serializedHeadWithContentLength:(unsigned long long)contentLength keepAlive:(BOOL)keepAlive {
     NSInteger status = self.statusCode;
     if (status < 100 || status > 999) status = 500;
-    NSMutableString *head = [NSMutableString stringWithFormat:@"HTTP/1.1 %ld %@\r\n",
-                             (long)status, KamoHTTPReasonPhrase(status)];
-    static NSSet *managed;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        managed = [NSSet setWithObjects:@"content-length", @"connection", @"transfer-encoding", @"keep-alive", nil];
-    });
+    NSMutableData *head = [NSMutableData dataWithCapacity:256 + 64 * _headers.count];
+    KamoAppendLiteral(head, "HTTP/1.1 ");
+    KamoAppendUnsigned(head, (unsigned long long)status);
+    KamoAppendLiteral(head, " ");
+    KamoAppendHeaderValue(head, KamoHTTPReasonPhrase(status));
+    KamoAppendLiteral(head, "\r\n");
+
     BOOL hasDate = NO;
-    NSArray *names = [_headers.allKeys sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)];
+    NSArray *names = _headers.count > 1
+        ? [_headers.allKeys sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)]
+        : _headers.allKeys;
     for (NSString *name in names) {
-        NSString *lower = name.lowercaseString;
-        if ([managed containsObject:lower] || !KamoIsValidHeaderName(name)) continue;
-        if ([lower isEqualToString:@"date"]) hasDate = YES;
-        [head appendFormat:@"%@: %@\r\n", name, KamoCleanHeaderValue(_headers[name])];
+        NSData *storage = nil;
+        const char *bytes = KamoUTF8(name, &storage);
+        if (!KamoIsValidHeaderName(bytes)) continue;
+        if (strcasecmp(bytes, "content-length") == 0 || strcasecmp(bytes, "connection") == 0 ||
+            strcasecmp(bytes, "transfer-encoding") == 0 || strcasecmp(bytes, "keep-alive") == 0) {
+            continue;
+        }
+        if (strcasecmp(bytes, "date") == 0) hasDate = YES;
+        KamoAppendLiteral(head, bytes);
+        KamoAppendLiteral(head, ": ");
+        KamoAppendHeaderValue(head, _headers[name]);
+        KamoAppendLiteral(head, "\r\n");
     }
     for (KamoCookie *cookie in _cookies) {
-        [head appendFormat:@"Set-Cookie: %@\r\n", KamoCleanHeaderValue([cookie headerValue])];
+        KamoAppendLiteral(head, "Set-Cookie: ");
+        KamoAppendHeaderValue(head, [cookie headerValue]);
+        KamoAppendLiteral(head, "\r\n");
     }
-    if (!hasDate) [head appendFormat:@"Date: %@\r\n", KamoHTTPDateString([NSDate date])];
+    if (!hasDate) {
+        struct timespec now;
+        clock_gettime(CLOCK_REALTIME, &now);
+        char date[29];
+        KamoCurrentHTTPDate((int64_t)now.tv_sec, date);
+        KamoAppendLiteral(head, "Date: ");
+        KamoAppendBytes(head, date, sizeof date);
+        KamoAppendLiteral(head, "\r\n");
+    }
     BOOL bodyless = (status >= 100 && status < 200) || status == 204 || status == 304;
-    if (!bodyless) [head appendFormat:@"Content-Length: %llu\r\n", contentLength];
-    [head appendString:keepAlive ? @"Connection: keep-alive\r\n" : @"Connection: close\r\n"];
-    [head appendString:@"\r\n"];
-    return [head dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
+    if (!bodyless) {
+        KamoAppendLiteral(head, "Content-Length: ");
+        KamoAppendUnsigned(head, contentLength);
+        KamoAppendLiteral(head, "\r\n");
+    }
+    KamoAppendLiteral(head, keepAlive ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n");
+    return head;
 }
 
 - (NSString *)description {
