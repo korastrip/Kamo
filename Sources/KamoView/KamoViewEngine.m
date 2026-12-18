@@ -25,9 +25,16 @@ static NSString *const KVInlineName = @"<inline>";
 
 @implementation KamoViewEngine {
     NSLock *_lock;
-    NSMutableDictionary<NSString *, KVCacheEntry *> *_cache;
-    NSDictionary<NSString *, KamoViewHelper> *_helpers;
-    NSDictionary<NSString *, id> *_globals;
+    // Immutable dictionaries replaced (copy-on-write, under _lock) on every
+    // change and read with an atomic load: renders take no lock. They are
+    // unretained; every published dictionary stays in _snapshots until the
+    // engine goes away, since a render may still be reading it. Changes are
+    // rare: helpers and globals at boot, the cache once per template (and
+    // again when a file changes with the cache disabled).
+    void *_cache;
+    void *_helpers;
+    void *_globals;
+    NSMutableArray *_snapshots;
     NSLock *_dateLock;
     NSMutableDictionary<NSString *, NSDateFormatter *> *_formatters;
 }
@@ -39,9 +46,10 @@ static NSString *const KVInlineName = @"<inline>";
         _cacheEnabled = YES;
         _timeZone = [NSTimeZone defaultTimeZone];
         _lock = [NSLock new];
-        _cache = [NSMutableDictionary dictionary];
-        _helpers = @{};
-        _globals = @{};
+        _snapshots = [NSMutableArray array];
+        [self publish:@{} in:&_cache];
+        [self publish:@{} in:&_helpers];
+        [self publish:@{} in:&_globals];
         _dateLock = [NSLock new];
         _formatters = [NSMutableDictionary dictionary];
         KVRegisterBuiltinHelpers(self);
@@ -55,13 +63,26 @@ static NSString *const KVInlineName = @"<inline>";
     return [self initWithViewsPath:@"."];
 }
 
+#pragma mark Snapshots
+
+// Call with _lock held (or from -init).
+- (void)publish:(NSDictionary *)dictionary in:(void **)slot {
+    NSDictionary *copy = [dictionary copy];
+    [_snapshots addObject:copy];
+    __atomic_store_n(slot, (__bridge void *)copy, __ATOMIC_RELEASE);
+}
+
+static NSDictionary *KVSnapshot(void **slot) {
+    return (__bridge NSDictionary *)__atomic_load_n(slot, __ATOMIC_ACQUIRE);
+}
+
 #pragma mark Helpers and globals
 
 - (void)registerHelper:(NSString *)name block:(KamoViewHelper)block {
     [_lock lock];
-    NSMutableDictionary *helpers = [_helpers mutableCopy];
+    NSMutableDictionary *helpers = [KVSnapshot(&_helpers) mutableCopy];
     helpers[name] = [block copy];
-    _helpers = [helpers copy];
+    [self publish:helpers in:&_helpers];
     [_lock unlock];
 }
 
@@ -70,24 +91,18 @@ static NSString *const KVInlineName = @"<inline>";
 }
 
 - (NSDictionary<NSString *, KamoViewHelper> *)helpersSnapshot {
-    [_lock lock];
-    NSDictionary *helpers = _helpers;
-    [_lock unlock];
-    return helpers;
+    return KVSnapshot(&_helpers);
 }
 
 - (NSDictionary<NSString *, id> *)globals {
-    [_lock lock];
-    NSDictionary *globals = _globals;
-    [_lock unlock];
-    return globals;
+    return KVSnapshot(&_globals);
 }
 
 - (void)setGlobal:(id)value forKey:(NSString *)key {
     [_lock lock];
-    NSMutableDictionary *globals = [_globals mutableCopy];
+    NSMutableDictionary *globals = [KVSnapshot(&_globals) mutableCopy];
     globals[key] = value;
-    _globals = [globals copy];
+    [self publish:globals in:&_globals];
     [_lock unlock];
 }
 
@@ -124,9 +139,7 @@ static NSString *const KVInlineName = @"<inline>";
     }
     NSString *key = [self stripExtension:name];
 
-    [_lock lock];
-    KVCacheEntry *entry = _cache[key];
-    [_lock unlock];
+    KVCacheEntry *entry = KVSnapshot(&_cache)[key];
     if (entry && self.cacheEnabled) return entry.template;
 
     struct stat st;
@@ -153,7 +166,9 @@ static NSString *const KVInlineName = @"<inline>";
     fresh.size = st.st_size;
     fresh.inode = st.st_ino;
     [_lock lock];
-    _cache[key] = fresh;
+    NSMutableDictionary *cache = [KVSnapshot(&_cache) mutableCopy];
+    cache[key] = fresh;
+    [self publish:cache in:&_cache];
     [_lock unlock];
     return template;
 }
@@ -166,7 +181,7 @@ static NSString *const KVInlineName = @"<inline>";
 
 - (void)clearCache {
     [_lock lock];
-    [_cache removeAllObjects];
+    [self publish:@{} in:&_cache];
     [_lock unlock];
 }
 

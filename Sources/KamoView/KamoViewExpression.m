@@ -169,8 +169,8 @@ static id KVArithmetic(KVOperator op, id a, id b, KVRenderState *state, NSUInteg
     a = KVUnwrap(a);
     b = KVUnwrap(b);
     if (op == KVOpAdd) {
-        BOOL aText = [a isKindOfClass:[NSString class]] || [a conformsToProtocol:@protocol(KamoRenderable)];
-        BOOL bText = [b isKindOfClass:[NSString class]] || [b conformsToProtocol:@protocol(KamoRenderable)];
+        BOOL aText = [a isKindOfClass:[NSString class]] || KamoConformsToProtocol(a, @protocol(KamoRenderable));
+        BOOL bText = [b isKindOfClass:[NSString class]] || KamoConformsToProtocol(b, @protocol(KamoRenderable));
         if (aText || bText) {
             return [KVStringify(a, state) stringByAppendingString:KVStringify(b, state)];
         }

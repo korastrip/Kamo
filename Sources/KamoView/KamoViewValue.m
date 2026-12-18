@@ -1,4 +1,5 @@
 #import "KamoViewInternal.h"
+#import <KamoHTTP/KamoHTTPInternal.h>
 
 #include <math.h>
 #include <stdlib.h>
@@ -149,10 +150,26 @@ static BOOL KVIsUnsignedNumber(NSNumber *number) {
 NSString *KVFormatNumber(NSNumber *number) {
     if (KVIsBoolNumber(number)) return number.boolValue ? @"true" : @"false";
     if (KVIsIntegralNumber(number)) {
+        // By hand: -stringWithFormat: goes through vfprintf, which takes a
+        // global locale lock on Apple platforms.
+        BOOL negative = NO;
+        unsigned long long magnitude;
         if (KVIsUnsignedNumber(number)) {
-            return [NSString stringWithFormat:@"%llu", number.unsignedLongLongValue];
+            magnitude = number.unsignedLongLongValue;
+        } else {
+            long long value = number.longLongValue;
+            negative = value < 0;
+            magnitude = negative ? 0ULL - (unsigned long long)value : (unsigned long long)value;
         }
-        return [NSString stringWithFormat:@"%lld", number.longLongValue];
+        char digits[24];
+        char *p = digits + sizeof digits;
+        do {
+            *--p = (char)('0' + magnitude % 10);
+            magnitude /= 10;
+        } while (magnitude);
+        if (negative) *--p = '-';
+        return [[NSString alloc] initWithBytes:p length:(NSUInteger)(digits + sizeof digits - p)
+                                      encoding:NSASCIIStringEncoding];
     }
     double d = number.doubleValue;
     if (isnan(d)) return @"NaN";
@@ -189,7 +206,7 @@ NSString *KVStringify(id value, KVRenderState *state) {
     value = KVUnwrap(value);
     if (!value) return @"";
     if ([value isKindOfClass:[NSString class]]) return value;
-    if ([value conformsToProtocol:@protocol(KamoRenderable)]) return [value renderHTML] ?: @"";
+    if (KamoConformsToProtocol(value, @protocol(KamoRenderable))) return [value renderHTML] ?: @"";
     if ([value isKindOfClass:[NSNumber class]]) return KVFormatNumber(value);
     if ([value isKindOfClass:[NSDate class]]) {
         return state ? [state formatDate:value format:nil] : [value description];
@@ -203,37 +220,7 @@ NSString *KVStringify(id value, KVRenderState *state) {
 }
 
 NSString *KVEscapeHTML(NSString *string) {
-    static NSCharacterSet *special;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ special = [NSCharacterSet characterSetWithCharactersInString:@"&<>\"'"]; });
-    if ([string rangeOfCharacterFromSet:special].location == NSNotFound) return string;
-
-    NSUInteger length = string.length;
-    unichar *chars = malloc(sizeof(unichar) * length);
-    [string getCharacters:chars range:NSMakeRange(0, length)];
-    NSMutableString *out = [NSMutableString stringWithCapacity:length + 16];
-    NSUInteger runStart = 0;
-    for (NSUInteger i = 0; i < length; i++) {
-        NSString *entity = nil;
-        switch (chars[i]) {
-            case '&': entity = @"&amp;"; break;
-            case '<': entity = @"&lt;"; break;
-            case '>': entity = @"&gt;"; break;
-            case '"': entity = @"&quot;"; break;
-            case '\'': entity = @"&#39;"; break;
-            default: continue;
-        }
-        if (i > runStart) {
-            [out appendString:[[NSString alloc] initWithCharacters:chars + runStart length:i - runStart]];
-        }
-        [out appendString:entity];
-        runStart = i + 1;
-    }
-    if (runStart < length) {
-        [out appendString:[[NSString alloc] initWithCharacters:chars + runStart length:length - runStart]];
-    }
-    free(chars);
-    return out;
+    return KamoEscapeHTMLText(string);
 }
 
 #pragma mark - Lookups
@@ -391,7 +378,7 @@ BOOL KVLooseEquals(id a, id b) {
         NSNumber *converted = KVToNumber(other);
         return converted && [(aNumber ? a : b) isEqualToNumber:converted];
     }
-    if ([a conformsToProtocol:@protocol(KamoRenderable)] || [b conformsToProtocol:@protocol(KamoRenderable)]) {
+    if (KamoConformsToProtocol(a, @protocol(KamoRenderable)) || KamoConformsToProtocol(b, @protocol(KamoRenderable))) {
         return [KVStringify(a, nil) isEqualToString:KVStringify(b, nil)];
     }
     return [a isEqual:b];
@@ -427,7 +414,7 @@ BOOL KVIterate(id value, NSArray **items, NSArray **keys) {
         list = [value allObjects];
     } else if ([value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]]) {
         return NO;
-    } else if ([value conformsToProtocol:@protocol(NSFastEnumeration)]) {
+    } else if (KamoConformsToProtocol(value, @protocol(NSFastEnumeration))) {
         NSMutableArray *collected = [NSMutableArray array];
         for (id item in (id<NSFastEnumeration>)value) [collected addObject:item];
         list = collected;

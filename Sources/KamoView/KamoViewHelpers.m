@@ -66,7 +66,7 @@ static void KVAppendJSON(NSMutableString *out, id value, NSUInteger depth) {
     value = KVUnwrap(value);
     if (!value || depth > 64) {
         [out appendString:@"null"];
-    } else if ([value conformsToProtocol:@protocol(KamoJSONRepresentable)]) {
+    } else if (KamoConformsToProtocol(value, @protocol(KamoJSONRepresentable))) {
         KVAppendJSON(out, [value JSONRepresentation], depth + 1);
     } else if ([value isKindOfClass:[NSString class]]) {
         KVAppendJSONString(out, value);

@@ -194,7 +194,7 @@ static void KVRenderNested(KVTemplate *template, BOOL withLayout, NSUInteger lin
 @implementation KVOutputNode
 - (void)render:(KVRenderState *)state into:(NSMutableString *)output {
     id value = KVEval(_expr, state);
-    if (_raw || [value conformsToProtocol:@protocol(KamoRenderable)]) {
+    if (_raw || KamoConformsToProtocol(value, @protocol(KamoRenderable))) {
         [output appendString:KVStringify(value, state)];
     } else {
         [output appendString:KVEscapeHTML(KVStringify(value, state))];
@@ -338,7 +338,7 @@ static void KVRenderNested(KVTemplate *template, BOOL withLayout, NSUInteger lin
     } else if (_fallback) {
         id value = KVEval(_fallback, state);
         NSString *text = KVStringify(value, state);
-        [output appendString:[value conformsToProtocol:@protocol(KamoRenderable)] ? text : KVEscapeHTML(text)];
+        [output appendString:KamoConformsToProtocol(value, @protocol(KamoRenderable)) ? text : KVEscapeHTML(text)];
     }
 }
 @end

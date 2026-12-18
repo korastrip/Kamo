@@ -88,7 +88,7 @@ NSString *KVTypeName(id _Nullable value);
 
 @interface KVRenderState : NSObject
 - (instancetype)initWithEngine:(KamoViewEngine *)engine data:(nullable NSDictionary *)data;
-@property (nonatomic, weak, readonly) KamoViewEngine *engine;
+@property (nonatomic, strong, readonly) KamoViewEngine *engine; // strong: a state lives for one render
 @property (nonatomic, copy, readonly) NSDictionary<NSString *, KamoViewHelper> *helpers;
 @property (nonatomic, copy, readonly) NSDictionary<NSString *, id> *globals;
 /// Scope frames, innermost last. frames[0] is the render data.
