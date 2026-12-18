@@ -133,7 +133,7 @@ static id KVEval(KVExpr *expr, KVRenderState *state) {
     @try {
         return [expr evaluate:state];
     } @catch (KVException *e) {
-        @throw;
+        @throw e; // not a bare @throw: at -O2 on GNUstep it over-releases e
     } @catch (NSException *e) {
         KVRaise(KamoViewErrorRender, state.file, expr.line, @"%@: %@", e.name, e.reason);
     }
@@ -168,7 +168,7 @@ static void KVRenderNested(KVTemplate *template, BOOL withLayout, NSUInteger lin
         }
     } @catch (KVException *e) {
         [e.trace addObject:[NSString stringWithFormat:@"in %@:%lu", file, (unsigned long)line]];
-        @throw;
+        @throw e; // not a bare @throw: at -O2 on GNUstep it over-releases e
     } @finally {
         state.depth--;
         state.file = file;

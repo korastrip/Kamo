@@ -295,7 +295,7 @@ id KVMember(id object, NSString *key) {
         return KVNormalizeBoolGetter(object, key, [object valueForKey:key]);
     } @catch (NSException *e) {
         if ([e.name isEqualToString:NSUndefinedKeyException]) return nil;
-        @throw;
+        @throw e; // not a bare @throw: at -O2 on GNUstep it over-releases e
     }
 }
 

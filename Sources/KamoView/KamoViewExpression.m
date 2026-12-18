@@ -60,7 +60,7 @@ static BOOL KVIsIdentPart(unichar c) {
     @try {
         return KVUnwrap(KVMember(object, _name));
     } @catch (KVException *e) {
-        @throw;
+        @throw e; // not a bare @throw: at -O2 on GNUstep it over-releases e
     } @catch (NSException *e) {
         KVRaise(KamoViewErrorRender, state.file, self.line, @"reading '%@' on %@ raised %@: %@",
                 _name, KVTypeName(object), e.name, e.reason);
@@ -80,7 +80,7 @@ static BOOL KVIsIdentPart(unichar c) {
     @try {
         return KVUnwrap(KVIndex(object, index));
     } @catch (KVException *e) {
-        @throw;
+        @throw e; // not a bare @throw: at -O2 on GNUstep it over-releases e
     } @catch (NSException *e) {
         KVRaise(KamoViewErrorRender, state.file, self.line, @"reading [%@] on %@ raised %@: %@",
                 KVStringify(index, nil), KVTypeName(object), e.name, e.reason);
@@ -107,7 +107,7 @@ static BOOL KVIsIdentPart(unichar c) {
     @try {
         return KVUnwrap(helper(values, context));
     } @catch (KVException *e) {
-        @throw;
+        @throw e; // not a bare @throw: at -O2 on GNUstep it over-releases e
     } @catch (NSException *e) {
         KVRaise(KamoViewErrorRender, state.file, self.line, @"helper '%@' failed: %@", _name, e.reason);
     }

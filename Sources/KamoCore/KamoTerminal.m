@@ -686,7 +686,7 @@ static NSString *Env(const char *name) {
         ok = block(task);
     } @catch (id exception) {
         [task finish:KamoTaskFailed];
-        @throw;
+        @throw exception; // not a bare @throw: at -O2 on GNUstep it over-releases exception
     }
     [task finish:ok ? KamoTaskDone : KamoTaskFailed];
     return ok;
