@@ -7,3 +7,7 @@
 #import <KamoCore/KamoEnv.h>
 #import <KamoCore/KamoLogger.h>
 #import <KamoCore/KamoApplication.h>
+#import <KamoCore/KamoRequestLoggerMiddleware.h>
+#import <KamoCore/KamoStaticFilesMiddleware.h>
+#import <KamoCore/KamoMethodSpoofingMiddleware.h>
+#import <KamoCore/KamoCORSMiddleware.h>

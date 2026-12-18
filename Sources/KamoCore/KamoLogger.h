@@ -16,6 +16,9 @@ typedef NS_ENUM(NSInteger, KamoLogLevel) {
 @interface KamoLogger : NSObject
 + (instancetype)sharedLogger;
 @property (atomic) KamoLogLevel level;
+/// Receives formatted lines instead of stderr when set (tests, custom sinks).
+/// Called on the logging thread; must be thread-safe.
+@property (atomic, copy, nullable) void (^outputHandler)(KamoLogLevel level, NSString *line);
 - (void)log:(KamoLogLevel)level message:(NSString *)message;
 @end
 

@@ -1,0 +1,256 @@
+# KamoCore
+
+`#import <KamoCore/KamoCore.h>` · link `Kamo::KamoCore` (depends on KamoHTTP).
+
+Application, router, controllers, middleware pipeline, request context,
+HTTP errors, `.env` and logging.
+
+## Application
+
+```objc
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        KamoApplication *app = [KamoApplication new];
+        KamoRegisterMiddleware(app);       // start/kernel.m
+        KamoRegisterRoutes(app.router);    // start/routes.m
+        return [app runWithArguments:NSProcessInfo.processInfo.arguments];
+    }
+}
+```
+
+| API | Notes |
+|-----|-------|
+| `app.router` | The `KamoRouter`. Configure at boot, read concurrently afterwards. |
+| `app.env` | `[KamoEnv sharedEnv]` (`.env` in the current directory). |
+| `app.rootPath` | Default: current directory. `public/`, views and the database are relative to it. |
+| `app.debug` | `APP_DEBUG`, else `YES` unless `KAMO_ENV=production`. Controls error details. |
+| `app.viewRenderer` | `id<KamoViewRenderer>` (set by KamoView). |
+| `app.viewGlobals` | Data merged into every view. Fill at boot only. |
+| `app.errorHandler` | `BOOL (^)(ctx, status, exception)`: return YES if you wrote the response. |
+| `setService:forKey:` / `serviceForKey:` | Thread-safe registry for shared services. |
+| `handleRequest:` / `handleRequest:response:` | Full pipeline, synchronous. Tests call it directly. Sets `response.request`. |
+| `listenOnHost:port:error:` / `stop` / `server` | Non-blocking server (KamoServer). |
+| `registerCommand:summary:handler:` | `./app <name> args...`; handler gets the args after the name, returns the exit code. |
+| `runWithArguments:` | See commands below. |
+
+### Commands
+
+```
+./app                              serve on HOST:PORT (env, default 0.0.0.0:3333)
+./app serve [--host h] [--port p]  same (--host=h / --port=p work too)
+./app routes                       METHOD  PATTERN  NAME  HANDLER table
+./app help                         built-ins + registered commands
+./app <registered> [args...]       runs it; exit code returned (exception -> 1)
+```
+
+`serve` blocks until SIGINT/SIGTERM (handled with dispatch sources) or
+`[app stop]`, then stops the server and returns 0. Unknown command: help on
+stderr, exit 1.
+
+## Request lifecycle
+
+```
+global middleware (app use:/useBlock:, in order)      runs for every request
+  -> router match                                      404, or 405 + Allow header
+  -> group middleware (outermost first) -> route middleware
+  -> handler block or controller action
+  -> return value -> [response send:]
+  -> response still empty -> [response send:nil] (204 if status is 200)
+```
+
+Exceptions are caught **inside each `next()`**: when a handler or a middleware
+raises, the error response is written into the same `KamoResponse` and `next()`
+returns normally. Middleware can therefore always run code after `next()`
+(commit a session, add headers, log). Headers and cookies already set are kept;
+only the body, file and `Location` header are reset.
+
+Error rendering order:
+
+1. object conforming to `KamoSelfRenderingException` -> `[e renderInContext:ctx]`,
+   nothing else touches the response.
+2. `KamoHTTPException` -> status from the exception.
+3. anything else (any `NSException` or thrown object) -> 500, logged with `KamoLogError`.
+
+Then `app.errorHandler` (if it returns YES, done), else the default:
+
+- `request.wantsJSON` (or plist) -> `{"error": {"status": 404, "message": "..."}}`,
+  plus the exception's `payload` keys merged into `"error"`. In debug, 500s add
+  `"exception"` and `"stack"`.
+- otherwise a small HTML page (`<h1>404 Not Found</h1>` + escaped message). In
+  debug, 500s show exception name, reason and call stack.
+- 500 messages are only shown in debug (`"Internal Server Error"` otherwise);
+  other statuses always show their message.
+
+## Routing
+
+```objc
+[router get:@"/" handler:^id(KamoContext *ctx) { return @"<h1>Hello</h1>"; }];
+[[router get:@"/posts/:id" action:@"PostsController#show"] as:@"posts.show"];
+[[router get:@"/users/:id" action:@"UsersController#show"] where:@"id" matches:@"[0-9]+"];
+[router get:@"/docs/:page?" handler:...];          // optional, last segment only
+[router get:@"/files/*" handler:...];              // ctx.params[@"*"] = "a/b/c.txt"
+[router any:@"/hook" handler:...];                 // GET POST PUT PATCH DELETE OPTIONS
+[router route:@"/x" methods:@[@"GET", @"POST"] handler:...];
+
+[[[[router group:^{
+    [router get:@"/dashboard" action:@"AdminController#dashboard"];
+    [router resource:@"posts" controller:@"Admin_PostsController"];
+}] prefix:@"/admin"] as:@"admin"] middleware:@[@"auth"]];
+
+[[[router resource:@"photos" controller:@"PhotosController"] apiOnly] middleware:@[@"auth"]];
+[[router resource:@"tags" controller:@"TagsController"] only:@[@"index", @"show"]];
+```
+
+- Priority: static segment > `:param` > `:param?` > `*`, segment by segment,
+  regardless of registration order. Ties: first registered wins.
+- Methods are filtered first: `POST /posts/create` matches `POST /posts/:id`
+  even if `GET /posts/create` exists.
+- Trailing and repeated slashes are ignored; paths are case-sensitive; HEAD
+  matches GET routes.
+- Params come from `request.path`, which KamoHTTP has already percent-decoded.
+- Groups are applied after the fact and nest: prefixes and name prefixes
+  compose outer -> inner, middleware runs outer -> inner -> route.
+- `route.middleware` returns the effective list (group middleware first).
+  Entries are `id<KamoMiddleware>` objects or names registered with
+  `registerMiddleware:named:`; an unknown name gives a 500 that names it.
+- Resources: `index create store show edit update(PUT+PATCH) destroy`, named
+  `posts.index`..., param `:id`.
+- `urlFor:params:` percent-encodes values, puts extra params in a sorted query
+  string (`KamoBuildQueryString`), raises `NSInvalidArgumentException` for an
+  unknown name or missing required param. `*` accepts a string or an array.
+- Additive: `allowedMethodsForPath:`, `routeNamed:`, `routes`.
+- Matching is thread-safe; register routes before serving.
+
+## Handlers and return values
+
+```objc
+return @"<h1>Hi</h1>";                     // text/html ("<" first), else text/plain
+return @{@"ok": @YES};                     // JSON, or plist if Accept asks
+return post;                               // id<KamoJSONRepresentable> -> JSON
+return [ctx view:@"home" with:nil];        // id<KamoRenderable> -> text/html
+return nil;                                // keep what was written, 204 if nothing
+```
+
+If the handler already wrote the response (`hasContent`), a non-nil return
+value is ignored. Setting only a status (`[ctx.response status:201]`) and
+returning a value works.
+
+## Controllers
+
+```objc
+@interface PostsController : KamoController
+@end
+
+@implementation PostsController
+- (BOOL)beforeAction:(NSString *)action context:(KamoContext *)ctx {
+    return YES;                             // NO: stop, response sent as is
+}
+- (id)show:(KamoContext *)ctx {
+    return [ctx view:@"posts/show" with:@{@"id": [ctx param:@"id"]}];
+}
+- (void)destroy:(KamoContext *)ctx {        // void actions are fine too
+    [ctx redirectToRoute:@"posts.index" params:nil];
+}
+@end
+```
+
+`"Class#method"` is resolved at request time with `NSClassFromString` and the
+selector `method:`. A fresh instance per request; `self.ctx` is set for
+`KamoController` subclasses (plain `NSObject` classes work too, without the
+hook). Missing class/method -> 500 whose debug message names the class and
+selector.
+
+## Middleware
+
+```objc
+@interface AuthMiddleware : NSObject <KamoMiddleware>
+@end
+@implementation AuthMiddleware
+- (void)handle:(KamoContext *)ctx next:(KamoNext)next {
+    if (!loggedIn) { [ctx.response redirect:@"/login"]; return; }  // short-circuit
+    next();
+    // runs after the handler, even if it raised
+}
+@end
+
+[app use:[KamoRequestLoggerMiddleware new]];
+[app useBlock:^(KamoContext *ctx, KamoNext next) { next(); }];
+[app registerMiddleware:[AuthMiddleware new] named:@"auth"];
+```
+
+Middleware objects are shared across threads: keep request state in `ctx`.
+Calling `next()` twice is ignored (logged as a warning).
+
+### Built-in middleware
+
+| Class | Use |
+|-------|-----|
+| `KamoRequestLoggerMiddleware` | `[KamoRequestLoggerMiddleware new]`. Logs `GET /posts 200 1.2ms` at info. Register first. |
+| `KamoStaticFilesMiddleware` | `[KamoStaticFilesMiddleware middlewareForApplication:app]` serves `rootPath/public` (or `initWithDirectory:`). GET/HEAD only, `index.html` for directories, Content-Type by extension, `cacheControl` (default `public, max-age=0, must-revalidate`), ETag/Last-Modified, 304 on If-None-Match. Rejects `..`, dotfiles (except `.well-known`) and symlinks escaping the directory; falls through to `next()` when no file matches. |
+| `KamoMethodSpoofingMiddleware` | `[KamoMethodSpoofingMiddleware new]`. POST + `_method` (body field, or query) of PUT/PATCH/DELETE rewrites `request.method`. Must be global. |
+| `KamoCORSMiddleware` | `[[KamoCORSMiddleware alloc] initWithAllowedOrigins:@[@"https://app.example.com"]]` (`init` = `*`). Preflight OPTIONS -> 204. Properties: `allowedMethods`, `allowedHeaders` (nil echoes the request), `exposedHeaders`, `allowCredentials` (echoes origin), `maxAge`. |
+
+Recommended `start/kernel.m`:
+
+```objc
+void KamoRegisterMiddleware(KamoApplication *app) {
+    [app use:[KamoRequestLoggerMiddleware new]];
+    [app use:[KamoStaticFilesMiddleware middlewareForApplication:app]];
+    [app use:[KamoMethodSpoofingMiddleware new]];
+    // sessions, CSRF, auth: KamoSecurity
+}
+```
+
+## KamoContext
+
+| API | Notes |
+|-----|-------|
+| `app`, `request`, `response` | `app` is weak. |
+| `route`, `params`, `param:` | nil route / empty params during global middleware and on 404. |
+| `locals` | Per-request scratch dictionary, visible to views. |
+| `session`, `auth` | Set by KamoSecurity middleware. |
+| `view:with:` / `view:` | Renders through `app.viewRenderer` with `viewGlobals + locals + data` (later wins). Eager. Returns `id<KamoRenderable>`. No renderer or a render error -> `KamoHTTPException` 500 `Cannot render view "name": <reason>`. |
+| `urlFor:params:` | `app.router urlFor:params:`. |
+| `redirectToRoute:params:` | 302 to the named route. |
+
+## Errors
+
+```objc
+KamoAbort(404, @"Post not found");          // never returns
+@throw [KamoHTTPException exceptionWithStatus:409 message:@"Duplicate" payload:@{@"code": @"E_DUP"}];
+```
+
+`KamoHTTPException` (name `KamoHTTPExceptionName`) has `statusCode` and
+`payload`; a nil message uses the reason phrase. Adopt
+`KamoSelfRenderingException` (`renderInContext:`) on any exception class to
+render it yourself.
+
+## KamoEnv
+
+```objc
+KamoEnv *env = [KamoEnv sharedEnv];          // loads ./.env once
+[env get:@"DB_PATH" default:@"database/app.sqlite3"];
+[env integer:@"PORT" default:3333];
+[env boolean:@"APP_DEBUG" default:NO];       // 1/true/yes/on, 0/false/no/off
+[env require:@"APP_KEY"];                    // raises if missing or empty
+[env set:@"KEY" value:@"v"];                 // in-memory override (nil removes it)
+env.environment; env.production; env.development; env.test;   // KAMO_ENV
+KamoEnvGet(@"HOST", @"0.0.0.0");
+```
+
+Lookup order: `set:value:` overrides > real environment > `.env` file(s).
+`.env` syntax: `KEY=value`, `# comments`, `export KEY=value`, `"double"`
+quotes (with `\n \t \r \" \\` escapes, `#` kept), `'single'` quotes (literal),
+unquoted values end at ` #`. `loadFile:error:` adds another file.
+
+## KamoLogger
+
+```objc
+KamoLogInfo(@"Started %@", name);            // also Debug / Warn / Error
+[KamoLogger sharedLogger].level = KamoLogLevelWarn;
+[KamoLogger sharedLogger].outputHandler = ^(KamoLogLevel level, NSString *line) { ... };
+```
+
+One line per message on stderr: `2026-12-18T20:30:00Z INFO  message`. Level
+from `LOG_LEVEL` (`debug|info|warn|error|silent`, default info). Thread-safe.
+`outputHandler` (additive) redirects lines, e.g. in tests.

@@ -24,9 +24,12 @@ typedef id _Nullable (^KamoHandler)(KamoContext *ctx);
 @property (nonatomic, copy, readonly, nullable) NSString *action;
 @property (nonatomic, copy, readonly, nullable) KamoHandler handler;
 /// id<KamoMiddleware> objects or NSString names registered on the application.
+/// This is the effective list: group middleware (outermost group first), then
+/// the route's own middleware, in the order they run.
 @property (nonatomic, copy, readonly) NSArray *middleware;
 
 - (instancetype)as:(NSString *)name;
+/// Appends middleware (objects or registered names) to the route.
 - (instancetype)middleware:(NSArray *)middleware;
 /// Constrains a parameter with a regular expression: [route where:@"id" matches:@"[0-9]+"].
 - (instancetype)where:(NSString *)param matches:(NSString *)regex;
@@ -103,6 +106,14 @@ typedef id _Nullable (^KamoHandler)(KamoContext *ctx);
 /// NSInvalidArgumentException for an unknown name or a missing param.
 - (NSString *)urlFor:(NSString *)name params:(nullable NSDictionary<NSString *, id> *)params;
 
+/// Methods accepted by the routes whose pattern matches `path`, sorted
+/// ("GET", "HEAD", "POST"...). Empty if nothing matches. Used for 405 Allow.
+- (NSArray<NSString *> *)allowedMethodsForPath:(NSString *)path;
+
+/// The route registered under `name` (after group name prefixes), or nil.
+- (nullable KamoRoute *)routeNamed:(NSString *)name;
+
+/// Registered routes, in registration order.
 @property (nonatomic, copy, readonly) NSArray<KamoRoute *> *routes;
 
 @end

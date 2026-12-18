@@ -48,7 +48,8 @@ typedef int (^KamoCommandHandler)(KamoApplication *app, NSArray<NSString *> *arg
 @property (nonatomic) BOOL debug;
 
 @property (nonatomic, strong, nullable) id<KamoViewRenderer> viewRenderer;
-/// Values available to every view (app name, helpers...).
+/// Values available to every view (app name, helpers...). Fill it at boot:
+/// it is read concurrently by requests and must not change while serving.
 @property (nonatomic, strong, readonly) NSMutableDictionary<NSString *, id> *viewGlobals;
 
 @property (nonatomic, copy, nullable) KamoErrorHandler errorHandler;
@@ -72,10 +73,15 @@ typedef int (^KamoCommandHandler)(KamoApplication *app, NSArray<NSString *> *arg
 /// what the server calls, and what tests call to avoid sockets.
 - (KamoResponse *)handleRequest:(KamoRequest *)request;
 
+/// Same, filling an existing response (what the KamoServer handler does).
+/// Thread-safe: called concurrently for different requests.
+- (void)handleRequest:(KamoRequest *)request response:(KamoResponse *)response;
+
 #pragma mark Running
 
 /// Starts the HTTP server in the background (non-blocking).
 - (BOOL)listenOnHost:(NSString *)host port:(uint16_t)port error:(NSError **)error;
+/// Stops the server; also makes a blocking `serve` (runWithArguments:) return.
 - (void)stop;
 @property (nonatomic, strong, readonly, nullable) KamoServer *server;
 
