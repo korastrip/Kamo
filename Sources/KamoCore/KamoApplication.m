@@ -66,6 +66,7 @@ static void KamoPrintException(id exception) {
         _namedMiddleware = [NSMutableDictionary dictionary];
         _services = [NSMutableDictionary dictionary];
         _commands = [NSMutableDictionary dictionary];
+        _terminal = [KamoTerminal processTerminal];
     }
     return self;
 }
@@ -431,6 +432,10 @@ static void KamoPrintException(id exception) {
 
 - (int)runWithArguments:(NSArray<NSString *> *)arguments {
     @try {
+        if (arguments.count > 1) {
+            NSArray *rest = [self.terminal applyColorOptions:[arguments subarrayWithRange:NSMakeRange(1, arguments.count - 1)]];
+            arguments = [@[arguments[0]] arrayByAddingObjectsFromArray:rest];
+        }
         return [self dispatchArguments:arguments];
     } @catch (id exception) {
         KamoPrintException(exception);
@@ -441,75 +446,167 @@ static void KamoPrintException(id exception) {
 - (int)dispatchArguments:(NSArray<NSString *> *)arguments {
     NSArray *args = arguments.count > 1 ? [arguments subarrayWithRange:NSMakeRange(1, arguments.count - 1)] : @[];
     NSString *name = args.firstObject;
+    NSString *program = [arguments.firstObject lastPathComponent] ?: @"app";
 
     if (name == nil || [name hasPrefix:@"--"]) return [self serveWithOptions:args];
     NSArray *rest = [args subarrayWithRange:NSMakeRange(1, args.count - 1)];
 
     if ([name isEqualToString:@"serve"]) return [self serveWithOptions:rest];
-    if ([name isEqualToString:@"routes"]) {
-        printf("%s", [self routesTable].UTF8String);
-        return 0;
-    }
-    if ([name isEqualToString:@"help"] || [name isEqualToString:@"-h"]) {
-        printf("%s", [self helpText].UTF8String);
+    if ([name isEqualToString:@"routes"]) return [self printRoutes:rest];
+    if ([name isEqualToString:@"help"] || [name isEqualToString:@"-h"] || [name isEqualToString:@"list"]) {
+        [self printHelp:program raw:[rest containsObject:@"--raw"]];
         return 0;
     }
 
     [_lock lock];
     KamoCommand *command = _commands[name];
+    NSArray *names = [_commands.allKeys arrayByAddingObjectsFromArray:@[@"serve", @"routes", @"help"]];
     [_lock unlock];
     if (command) {
         return command.handler(self, rest);
     }
 
-    fprintf(stderr, "Unknown command \"%s\".\n\n%s", name.UTF8String, [self helpText].UTF8String);
+    NSArray<NSString *> *suggestions = KamoTerminalSuggestions(name, names);
+    NSMutableString *message = [NSMutableString stringWithFormat:@"Command \"%@\" is not defined.", name];
+    if (suggestions.count == 1) {
+        [message appendFormat:@" Did you mean \"%@\"?", suggestions[0]];
+    } else if (suggestions.count > 1) {
+        [message appendString:@" Did you mean one of these?\n"];
+        for (NSString *suggestion in suggestions) [message appendFormat:@"\n%@ %@", self.terminal.unicode ? @"⇂" : @"-", suggestion];
+    } else {
+        [message appendFormat:@" Run `%@ help` to see every command.", program];
+    }
+    [self.terminal error:message];
     return 1;
 }
 
-- (NSString *)helpText {
-    NSMutableArray *rows = [NSMutableArray arrayWithArray:@[
-        @[ @"serve [--host h] [--port p]", @"Start the HTTP server (default)" ],
-        @[ @"routes", @"List registered routes" ],
-        @[ @"help", @"Show this help" ],
-    ]];
-    [_lock lock];
-    NSArray *names = [_commands.allKeys sortedArrayUsingSelector:@selector(compare:)];
-    for (NSString *name in names) [rows addObject:@[ name, _commands[name].summary ]];
-    [_lock unlock];
-
-    NSUInteger width = 0;
-    for (NSArray *row in rows) width = MAX(width, [row[0] length]);
-    NSMutableString *text = [NSMutableString stringWithString:@"Usage: <app> <command> [arguments]\n\nCommands:\n"];
-    for (NSArray *row in rows) {
-        [text appendFormat:@"  %@  %@\n", [row[0] stringByPaddingToLength:width withString:@" " startingAtIndex:0], row[1]];
-    }
-    return text;
+static NSString *KamoCommandNamespace(NSString *name) {
+    NSRange colon = [name rangeOfString:@":"];
+    return colon.location == NSNotFound ? @"" : [name substringToIndex:colon.location];
 }
 
-- (NSString *)routesTable {
-    NSMutableArray *rows = [NSMutableArray arrayWithObject:@[ @"METHOD", @"PATTERN", @"NAME", @"HANDLER" ]];
+// Artisan-style: commands without a namespace first, then one block per
+// namespace. --raw prints "name<TAB>summary" for the registered commands
+// only (what `kamo list` reads).
+- (void)printHelp:(NSString *)program raw:(BOOL)raw {
+    KamoTerminal *t = self.terminal;
+    NSMutableDictionary<NSString *, NSString *> *summaries = [NSMutableDictionary dictionary];
+    [_lock lock];
+    for (NSString *name in _commands) summaries[name] = _commands[name].summary;
+    [_lock unlock];
+    if (raw) {
+        for (NSString *name in [summaries.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+            t.output([NSString stringWithFormat:@"%@\t%@\n", name, summaries[name]]);
+        }
+        return;
+    }
+    summaries[@"serve"] = @"Start the HTTP server (default) [--host h] [--port p]";
+    summaries[@"routes"] = @"List the registered routes [-v] [--json]";
+    summaries[@"help"] = @"Show this help";
+
+    NSArray<NSString *> *names = [summaries.allKeys sortedArrayUsingSelector:@selector(compare:)];
+    NSUInteger width = 0;
+    for (NSString *name in names) width = MAX(width, name.length);
+    NSMutableArray<NSString *> *namespaces = [NSMutableArray arrayWithObject:@""];
+    for (NSString *name in names) {
+        if (![namespaces containsObject:KamoCommandNamespace(name)]) [namespaces addObject:KamoCommandNamespace(name)];
+    }
+    NSMutableString *help = [NSMutableString string];
+    [help appendFormat:@"%@\n  ./%@ <command> [arguments]\n\n%@\n", [t yellow:@"Usage:"], program, [t yellow:@"Available commands:"]];
+    for (NSString *ns in namespaces) {
+        if (ns.length) [help appendFormat:@" %@\n", [t yellow:ns]];
+        for (NSString *name in names) {
+            if (![KamoCommandNamespace(name) isEqualToString:ns]) continue;
+            NSString *padded = [name stringByPaddingToLength:width withString:@" " startingAtIndex:0];
+            [help appendFormat:@"  %@  %@\n", [t green:padded], summaries[name]];
+        }
+    }
+    [t write:help];
+}
+
+static NSString *KamoMiddlewareName(id middleware) {
+    return [middleware isKindOfClass:[NSString class]] ? middleware : NSStringFromClass([middleware class]);
+}
+
+- (NSString *)styledMethod:(NSString *)method {
+    KamoTerminal *t = self.terminal;
+    if ([method isEqualToString:@"GET"]) return [t blue:method];
+    if ([method isEqualToString:@"HEAD"]) return [t gray:method];
+    if ([method isEqualToString:@"DELETE"]) return [t red:method];
+    if ([@[@"POST", @"PUT", @"PATCH"] containsObject:method]) return [t yellow:method];
+    return [t gray:method];
+}
+
+// Laravel route:list style:
+//   GET|HEAD   /posts/:id ................ posts.show › PostsController#show
+- (int)printRoutes:(NSArray<NSString *> *)arguments {
+    KamoTerminal *t = self.terminal;
+    BOOL verbose = [arguments containsObject:@"-v"] || [arguments containsObject:@"--verbose"]
+        || t.verbosity >= KamoVerbosityVerbose;
+    NSMutableArray<NSDictionary *> *routes = [NSMutableArray array];
     for (KamoRoute *route in _router.routes) {
         NSMutableArray *methods = [route.methods mutableCopy];
         if ([methods containsObject:@"GET"] && ![methods containsObject:@"HEAD"]) {
             [methods insertObject:@"HEAD" atIndex:[methods indexOfObject:@"GET"] + 1];
         }
-        [rows addObject:@[ [methods componentsJoinedByString:@"|"], route.pattern, route.name ?: @"",
-                           route.action ?: @"closure" ]];
+        NSMutableArray *middleware = [NSMutableArray array];
+        for (id item in route.middleware) [middleware addObject:KamoMiddlewareName(item)];
+        [routes addObject:@{@"methods": methods, @"pattern": route.pattern, @"name": route.name ?: [NSNull null],
+                            @"action": route.action ?: [NSNull null], @"middleware": middleware}];
     }
-    NSUInteger widths[4] = {0, 0, 0, 0};
-    for (NSArray *row in rows) {
-        for (NSUInteger i = 0; i < 4; i++) widths[i] = MAX(widths[i], [row[i] length]);
+
+    if ([arguments containsObject:@"--json"]) {
+        NSData *data = [NSJSONSerialization dataWithJSONObject:routes options:NSJSONWritingPrettyPrinted error:NULL];
+        t.output([[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] stringByAppendingString:@"\n"]);
+        return 0;
     }
-    NSMutableString *table = [NSMutableString string];
-    for (NSArray *row in rows) {
-        NSMutableString *line = [NSMutableString string];
-        for (NSUInteger i = 0; i < 4; i++) {
-            [line appendString:i < 3 ? [row[i] stringByPaddingToLength:widths[i] + 2 withString:@" " startingAtIndex:0]
-                                     : row[i]];
+    if (!routes.count) {
+        [t info:@"Your application doesn't have any routes."];
+        return 0;
+    }
+
+    NSUInteger methodWidth = 0;
+    for (NSDictionary *route in routes) methodWidth = MAX(methodWidth, [[route[@"methods"] componentsJoinedByString:@"|"] length]);
+    NSRegularExpression *parameter = [NSRegularExpression regularExpressionWithPattern:@"[:*][A-Za-z0-9_]*" options:0 error:NULL];
+
+    [t newLine];
+    for (NSDictionary *route in routes) {
+        NSMutableArray *styled = [NSMutableArray array];
+        for (NSString *method in route[@"methods"]) [styled addObject:[self styledMethod:method]];
+        NSString *methods = [styled componentsJoinedByString:[t gray:@"|"]];
+        NSUInteger plainLength = [[route[@"methods"] componentsJoinedByString:@"|"] length];
+        methods = [methods stringByPaddingToLength:methods.length + (methodWidth - plainLength) withString:@" " startingAtIndex:0];
+
+        NSString *pattern = route[@"pattern"];
+        NSMutableString *styledPattern = [NSMutableString string];
+        __block NSUInteger last = 0;
+        [parameter enumerateMatchesInString:pattern options:0 range:NSMakeRange(0, pattern.length)
+                                 usingBlock:^(NSTextCheckingResult *match, NSMatchingFlags flags, BOOL *stop) {
+            [styledPattern appendString:[pattern substringWithRange:NSMakeRange(last, match.range.location - last)]];
+            [styledPattern appendString:[t yellow:[pattern substringWithRange:match.range]]];
+            last = NSMaxRange(match.range);
+        }];
+        [styledPattern appendString:[pattern substringFromIndex:last]];
+
+        NSString *name = route[@"name"] == [NSNull null] ? nil : route[@"name"];
+        NSString *action = route[@"action"] == [NSNull null] ? nil : route[@"action"];
+        NSString *detail = name && action ? [NSString stringWithFormat:@"%@ %@ %@", name, [t gray:t.unicode ? @"›" : @">"], action]
+                         : (name ?: action ?: @"");
+        [t row:[NSString stringWithFormat:@"%@   %@", methods, styledPattern] detail:detail];
+        if (verbose) {
+            NSString *pad = [@"" stringByPaddingToLength:methodWidth + 5 withString:@" " startingAtIndex:0];
+            for (NSString *item in route[@"middleware"]) {
+                [t line:[NSString stringWithFormat:@"%@%@ %@", pad, [t gray:t.unicode ? @"⇂" : @"-"], [t gray:item]]];
+            }
         }
-        [table appendFormat:@"%@\n", [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]];
     }
-    return table;
+    NSString *footer = [NSString stringWithFormat:@"Showing [%lu] routes", (unsigned long)routes.count];
+    NSInteger indent = (NSInteger)t.width - 2 - (NSInteger)footer.length;
+    [t newLine];
+    [t line:[[@"" stringByPaddingToLength:(NSUInteger)MAX(indent, 2) withString:@" " startingAtIndex:0]
+             stringByAppendingString:[t style:footer codes:@"1;34"]]];
+    [t newLine];
+    return 0;
 }
 
 - (int)serveWithOptions:(NSArray<NSString *> *)options {
@@ -538,13 +635,13 @@ static void KamoPrintException(id exception) {
         }
         if ([key isEqualToString:@"--host"] || [key isEqualToString:@"--port"]) {
             if (value == nil) {
-                fprintf(stderr, "Missing value for %s\n", key.UTF8String);
+                [self.terminal error:[NSString stringWithFormat:@"Missing value for %@.", key]];
                 return 1;
             }
             if (eq.location == NSNotFound) i++;
             if ([key isEqualToString:@"--host"]) host = value; else portString = value;
         } else {
-            fprintf(stderr, "Unknown option %s\n\n%s", option.UTF8String, [self helpText].UTF8String);
+            [self.terminal error:[NSString stringWithFormat:@"Unknown option %@. Usage: serve [--host h] [--port p]", option]];
             return 1;
         }
     }
@@ -552,7 +649,7 @@ static void KamoPrintException(id exception) {
     NSScanner *scanner = [NSScanner scannerWithString:portString];
     int port = -1;
     if (![scanner scanInt:&port] || !scanner.isAtEnd || port < 0 || port > 65535) {
-        fprintf(stderr, "Invalid port \"%s\"\n", portString.UTF8String);
+        [self.terminal error:[NSString stringWithFormat:@"Invalid port \"%@\".", portString]];
         return 1;
     }
 
@@ -563,8 +660,8 @@ static void KamoPrintException(id exception) {
 
     NSError *error = nil;
     if (![self listenOnHost:host port:(uint16_t)port error:&error]) {
-        fprintf(stderr, "Cannot start the server on %s:%d: %s\n", host.UTF8String, port,
-                error.localizedDescription.UTF8String ?: "unknown error");
+        [self.terminal error:[NSString stringWithFormat:@"Cannot start the server on %@:%d: %@", host, port,
+                              error.localizedDescription ?: @"unknown error"]];
         [_lock lock];
         _serveSemaphore = nil;
         [_lock unlock];

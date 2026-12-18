@@ -62,6 +62,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// Every linked KamoMigration subclass, sorted by class name.
 + (NSArray<Class> *)discoverMigrations;
 
+/// Called on the calling thread before (`finished` NO) and after (`finished`
+/// YES, `error` nil on success) each migration is applied or rolled back.
+/// The migration commands use it to print one line per migration.
+@property (nonatomic, copy, nullable) void (^progressHandler)(NSString *name, BOOL finished, NSError *_Nullable error);
+
 /// Runs pending migrations as a new batch. Returns their names (empty when
 /// nothing is pending), nil on failure.
 - (nullable NSArray<NSString *> *)run:(NSError **)error;
@@ -72,6 +77,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Drops every table (foreign keys disabled meanwhile), then runs all
 /// migrations. Returns the names run.
 - (nullable NSArray<NSString *> *)fresh:(NSError **)error;
+/// Drops every table, the migrations table included (what fresh: does first).
+- (BOOL)dropAllTables:(NSError **)error;
 
 /// Applied and pending migrations, sorted by name.
 - (NSArray<KamoMigrationStatus *> *)status;

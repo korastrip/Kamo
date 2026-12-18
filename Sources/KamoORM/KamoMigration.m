@@ -133,6 +133,15 @@ static NSError *KamoContextError(NSError *error, NSString *context) {
 // Runs up: or down: and the bookkeeping change in one transaction.
 - (BOOL)apply:(Class)cls up:(BOOL)up batch:(NSInteger)batch error:(NSError **)error {
     NSString *name = [cls migrationName];
+    if (self.progressHandler) self.progressHandler(name, NO, nil);
+    NSError *failure = nil;
+    BOOL ok = [self apply:cls name:name up:up batch:batch error:&failure];
+    if (self.progressHandler) self.progressHandler(name, YES, ok ? nil : failure);
+    if (!ok && error) *error = failure;
+    return ok;
+}
+
+- (BOOL)apply:(Class)cls name:(NSString *)name up:(BOOL)up batch:(NSInteger)batch error:(NSError **)error {
     __block NSException *raised = nil;
     __block NSError *recordError = nil;
     NSError *transactionError = nil;
@@ -215,7 +224,7 @@ static NSError *KamoContextError(NSError *error, NSString *context) {
     }
 }
 
-- (NSArray<NSString *> *)fresh:(NSError **)error {
+- (BOOL)dropAllTables:(NSError **)error {
     __block BOOL dropped = YES;
     __block NSError *dropError = nil;
     [_database withLock:^(KamoDatabase *db) {
@@ -230,10 +239,12 @@ static NSError *KamoContextError(NSError *error, NSString *context) {
         }
         [db executeScript:@"PRAGMA foreign_keys = ON" error:NULL];
     }];
-    if (!dropped) {
-        if (error) *error = dropError;
-        return nil;
-    }
+    if (!dropped && error) *error = dropError;
+    return dropped;
+}
+
+- (NSArray<NSString *> *)fresh:(NSError **)error {
+    if (![self dropAllTables:error]) return nil;
     return [self run:error];
 }
 

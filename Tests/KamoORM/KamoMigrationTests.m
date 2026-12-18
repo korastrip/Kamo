@@ -248,9 +248,20 @@ KAMO_TEST(CommandsRunAgainstTheAppDatabase) {
 
     KamoApplication *app = [KamoApplication new];
     app.rootPath = root;
+    NSMutableString *output = [NSMutableString string], *errors = [NSMutableString string];
+    app.terminal = [KamoTerminal terminalWithOutput:^(NSString *text) { [output appendString:text]; }
+                                              error:^(NSString *text) { [errors appendString:text]; }];
     [KamoORM registerCommandsWithApplication:app];
 
     KTAssertEqual(([app runWithArguments:@[@"app", @"migration:run"]]), 0);
+    KTAssertContains(output, @"  INFO  Running migrations.\n\n");
+    KTAssertContains(output, @"DONE\n");
+    KTAssertTrue([output rangeOfString:@"\033["].location == NSNotFound);
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:run", @"--ansi"]]), 0);
+    KTAssertContains(output, @"\033[1;37;44m INFO \033[0m Nothing to migrate.");
+    app.terminal.colors = NO;
+    [output setString:@""];
     NSString *file = [root stringByAppendingPathComponent:@"database/app.sqlite3"];
     KTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:file]);
     KamoDatabase *db = [KamoDatabase defaultDatabase];
@@ -258,9 +269,15 @@ KAMO_TEST(CommandsRunAgainstTheAppDatabase) {
     KTAssertTrue([db tableExists:@"posts"]);
 
     KTAssertEqual(([app runWithArguments:@[@"app", @"migration:status"]]), 0);
+    KTAssertContains(output, @"Batch / Status");
+    KTAssertContains(output, @"[1] Ran");
+    [output setString:@""];
     KTAssertEqual(([app runWithArguments:@[@"app", @"db:seed", @"UsersSeeder"]]), 0);
+    KTAssertContains(output, @"  INFO  Seeding database.");
+    KTAssertContains(output, @"  UsersSeeder ...");
     KTAssertEqual([[User query] count], 1);
     KTAssertEqual(([app runWithArguments:@[@"app", @"db:seed", @"NoSuchSeeder"]]), 1);
+    KTAssertContains(errors, @"  ERROR  No seeder named NoSuchSeeder.");
     KTAssertEqual(([app runWithArguments:@[@"app", @"migration:rollback"]]), 0);
     KTAssertFalse([db tableExists:@"posts"]);
     KTAssertEqual(([app runWithArguments:@[@"app", @"migration:fresh", @"--seed"]]), 0);

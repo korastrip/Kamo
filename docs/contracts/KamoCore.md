@@ -29,6 +29,7 @@ int main(int argc, const char *argv[]) {
 | `handleRequest:` / `handleRequest:response:` | Full pipeline, synchronous. Tests call it directly. Sets `response.request`. |
 | `listenOnHost:port:error:` / `stop` / `server` | Non-blocking server (KamoServer). |
 | `registerCommand:summary:handler:` | `./app <name> args...`; handler gets the args after the name, returns the exit code. |
+| `app.terminal` | `KamoTerminal` for command output (default `+processTerminal`); swap it in tests to capture output. |
 | `runWithArguments:` | See commands below. |
 
 ### Commands
@@ -36,14 +37,52 @@ int main(int argc, const char *argv[]) {
 ```
 ./app                              serve on HOST:PORT (env, default 0.0.0.0:3333)
 ./app serve [--host h] [--port p]  same (--host=h / --port=p work too)
-./app routes                       METHOD  PATTERN  NAME  HANDLER table
-./app help                         built-ins + registered commands
+./app routes [-v] [--json]         route list (Laravel route:list style)
+./app help [--raw]                 built-ins + registered commands, by namespace
 ./app <registered> [args...]       runs it; exit code returned (exception -> 1)
 ```
 
+`--ansi` / `--no-ansi` anywhere in the arguments (before `--`) set
+`app.terminal.colors` and are removed before the command sees its arguments.
+
+`routes` prints one row per route: methods (GET blue, HEAD gray, POST/PUT/PATCH
+yellow, DELETE red, GET implies HEAD), the pattern with `:params` in yellow,
+dotted leaders, then `name › Controller#action` (or whichever exists), and a
+right-aligned `Showing [N] routes`. `-v` lists each route's middleware under
+it. `--json` prints `[{"methods", "pattern", "name", "action", "middleware"}]`
+(`null` for a missing name/action). No routes: an INFO line.
+
+`help --raw` prints `name<TAB>summary` per registered command (what `kamo
+list` reads); `help` (also `list`, `-h`) prints usage and every command,
+those without a namespace first.
+
 `serve` blocks until SIGINT/SIGTERM (handled with dispatch sources) or
-`[app stop]`, then stops the server and returns 0. Unknown command: help on
-stderr, exit 1.
+`[app stop]`, then stops the server and returns 0. Unknown command:
+`ERROR  Command "x" is not defined.` with suggestions (`Did you mean
+"routes"?`) on stderr, exit 1. Bad serve options print an ERROR and return 1.
+
+## KamoTerminal
+
+`#import <KamoCore/KamoTerminal.h>` (Foundation only; the `kamo` CLI compiles
+the same file). Output for commands, shared look with the CLI:
+
+| API | |
+|---|---|
+| `+processTerminal` | stdout/stderr; colors on a TTY unless `NO_COLOR`/`TERM=dumb`, `FORCE_COLOR` forces; interactive when stdin+stdout are TTYs; animated on a TTY; width from the TTY / `COLUMNS` / 80 (max 150); `KAMO_VERBOSITY` and `KAMO_NO_INTERACTION` (set by `kamo`) apply. |
+| `+terminalWithOutput:error:` | Writes to blocks: no colors, not interactive (tests). |
+| `colors`, `interactive`, `animated`, `unicode`, `width`, `verbosity`, `keyReader` | Settings. `verbosity` Quiet (-1, also non-interactive) to VeryVerbose (2). |
+| `applyColorOptions:` / `applyGlobalOptions:` | Apply and remove `--ansi`/`--no-ansi` (+ `-q`, `-n`, `-v`/`-vv`/`--verbose`). |
+| `style:codes:`, `bold:`, `dim:`, `red:`, `green:`, `yellow:`, `blue:`, `magenta:`, `cyan:`, `gray:` | SGR when colors are on. |
+| `write:`, `line:`, `newLine`, `verboseLine:`, `errorLine:` | stdout (nothing when quiet) / stderr. |
+| `info:`, `success:`, `warn:`, `error:` | `  INFO  message` badges (INFO, DONE on stdout; WARN, ERROR on stderr), one blank line around. |
+| `action:path:result:reason:` | `  DONE:    create app/Models/Post.h` / `SKIPPED:` / `ERROR:`. |
+| `row:detail:`, `rowString:detail:`, `section:detail:` | `  left ......... right` across the width. |
+| `table:rows:`, `sticker:title:` | Boxed table; rounded box with a title. |
+| `beginTask:` / `task:run:` | Task row `  title ..... 12ms DONE` (FAIL, SKIPPED); spinner meanwhile when animated. `KamoTerminalTask`: `detail`, `update:`, `finish:`, `discard`. |
+| `text:placeholder:defaultValue:hint:validate:`, `select:options:defaultIndex:`, `confirm:defaultValue:hint:` | Prompts. Not interactive: return the default. Cancelled (Ctrl-C): nil / -1. |
+| `KamoKey +keysFromString:` | Decodes keys ("\r" Enter, "\033[B" Down, "\003" Cancel): set `keyReader` to script prompts in tests. |
+| `KamoTerminalSuggestions(name, candidates)` | Up to 5 close names ("did you mean"). |
+| `KamoTerminalVisibleLength`, `KamoTerminalStripStyles`, `KamoTerminalFormatDuration` | Helpers. |
 
 An exception escaping `runWithArguments:` (a command, the server start)
 prints `error: <name>: <reason>` on stderr and returns 1.

@@ -21,14 +21,28 @@ is used as is; `:memory:` works. The parent directory is created if needed.
 |---------------------------------|--------|
 | `migration:run`                 | run pending migrations as a new batch |
 | `migration:rollback [--force]`  | roll back the last batch |
-| `migration:status`              | list migrations: name, batch, ran/pending |
+| `migration:status`              | list migrations: name, batch, ran/pending/missing |
 | `migration:reset [--force]`     | roll back every batch |
 | `migration:fresh [--seed] [--force]` | drop every table, run all migrations (then seeders) |
 | `db:seed [SeederClass ...]`     | run all seeders (sorted by class name) or the named ones |
 
-Commands print one line per migration/seeder (`Migrated <name>`,
-`Rolled back <name>`, `Seeded <name>`) and return 0 on success, 1 on failure
-(error printed to stderr). With `KAMO_ENV=production`, rollback/reset/fresh
+Commands write through `app.terminal`, Artisan style, and return 0 on
+success, 1 on failure (an `ERROR` badge on stderr, with the SQL when there is
+one):
+
+```
+  INFO  Running migrations.
+
+  Migration_20261218120000_CreateUsers ........................... 4ms DONE
+```
+
+`migration:run` (heading `Running migrations.`, or `INFO  Nothing to
+migrate.`), `migration:rollback` / `migration:reset` (`Rolling back
+migrations.` / `Nothing to roll back.`), `migration:fresh` (`Preparing
+database.`, a `Dropping all tables` row, then as run), `db:seed` (`Seeding
+database.`, one row per seeder; `No seeders found.`), `migration:status`
+(`Migration name ..... Batch / Status`, then `[1] Ran`, `Pending` or
+`[1] Missing` per migration; `No migrations found.`). With `KAMO_ENV=production`, rollback/reset/fresh
 refuse to run without `--force`.
 
 ## KamoDatabase
@@ -270,7 +284,10 @@ those raise. Changing a column type needs a new table + copy.
 `KamoMigrator` (used by the commands): `initWithDatabase:` discovers
 migrations, `initWithDatabase:migrations:` takes an explicit class list;
 `run:`, `rollback:`, `reset:`, `fresh:` return the names they processed;
-`status` returns `KamoMigrationStatus` objects.
+`dropAllTables:` is the first half of `fresh:`; `status` returns
+`KamoMigrationStatus` objects. `progressHandler` (`name, finished, error`)
+is called before and after each migration applied or rolled back, on the
+calling thread (the commands print their rows from it).
 
 ## Seeders
 

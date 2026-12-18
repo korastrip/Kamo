@@ -555,6 +555,45 @@ KAMO_TEST(AppRunsRegisteredCommands) {
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"serve", @"--port", @"99999" ]]), 1);
 }
 
+KAMO_TEST(AppCommandOutputUsesTheTerminal) {
+    KamoApplication *app = TestApp();
+    NSMutableString *output = [NSMutableString string], *errors = [NSMutableString string];
+    app.terminal = [KamoTerminal terminalWithOutput:^(NSString *text) { [output appendString:text]; }
+                                              error:^(NSString *text) { [errors appendString:text]; }];
+    [[app.router get:@"/posts/:id" action:@"PostsController#show"] as:@"posts.show"];
+    [app.router post:@"/posts" handler:^id(KamoContext *ctx) { return nil; }];
+    [app registerCommand:@"cache:clear" summary:@"Clear the cache" handler:^int(KamoApplication *a, NSArray *args) {
+        return 0;
+    }];
+
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"routes" ]]), 0);
+    KTAssertContains(output, @"  GET|HEAD   /posts/:id ...");
+    KTAssertContains(output, @"posts.show › PostsController#show\n");
+    KTAssertContains(output, @"  POST       /posts ...");
+    KTAssertContains(output, @"Showing [");
+
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"routes", @"--json" ]]), 0);
+    NSArray *routes = [NSJSONSerialization JSONObjectWithData:[output dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+    KTAssertTrue([routes isKindOfClass:[NSArray class]] && routes.count >= 2);
+
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"help", @"--raw" ]]), 0);
+    KTAssertEqualObjects(output, @"cache:clear\tClear the cache\n");
+
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"help" ]]), 0);
+    KTAssertContains(output, @" cache\n  cache:clear");
+
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"cache:clera" ]]), 1);
+    KTAssertContains(errors, @"ERROR  Command \"cache:clera\" is not defined. Did you mean \"cache:clear\"?");
+
+    // --ansi / --no-ansi are applied and removed before the command runs.
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"routes", @"--ansi" ]]), 0);
+    KTAssertContains(output, @"\033[34mGET\033[0m");
+}
+
 KAMO_TEST(AppConcurrentRequests) {
     KamoApplication *app = TestApp();
     [app useBlock:^(KamoContext *ctx, KamoNext next) {

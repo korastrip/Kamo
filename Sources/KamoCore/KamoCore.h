@@ -6,6 +6,7 @@
 #import <KamoCore/KamoHTTPException.h>
 #import <KamoCore/KamoEnv.h>
 #import <KamoCore/KamoLogger.h>
+#import <KamoCore/KamoTerminal.h>
 #import <KamoCore/KamoApplication.h>
 #import <KamoCore/KamoRequestLoggerMiddleware.h>
 #import <KamoCore/KamoStaticFilesMiddleware.h>

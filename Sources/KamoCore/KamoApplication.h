@@ -4,6 +4,7 @@
 #import <KamoCore/KamoMiddleware.h>
 #import <KamoCore/KamoRouter.h>
 #import <KamoCore/KamoEnv.h>
+#import <KamoCore/KamoTerminal.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -54,6 +55,11 @@ typedef int (^KamoCommandHandler)(KamoApplication *app, NSArray<NSString *> *arg
 
 @property (nonatomic, copy, nullable) KamoErrorHandler errorHandler;
 
+/// Output for commands (colors, badges, dotted rows, tasks, prompts):
+/// +[KamoTerminal processTerminal] by default. Tests can swap it to capture
+/// output. --ansi / --no-ansi on the command line apply to it.
+@property (nonatomic, strong) KamoTerminal *terminal;
+
 #pragma mark Middleware
 
 /// Global middleware, run for every request (even unmatched ones), in order.
@@ -91,8 +97,8 @@ typedef int (^KamoCommandHandler)(KamoApplication *app, NSArray<NSString *> *arg
 
 /// Entry point for main(). arguments[0] is the executable path.
 ///   (none) | serve [--host h] [--port p]   start the server and block
-///   routes                                 print the route table
-///   help                                   list commands
+///   routes [-v] [--json]                   print the route table
+///   help [--raw]                           list commands
 ///   <registered command> [args...]         run it and return its exit code
 /// HOST and PORT default to the HOST/PORT env vars, then 0.0.0.0:3333.
 /// An exception escaping a command or the server start prints
