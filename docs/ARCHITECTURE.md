@@ -79,3 +79,40 @@ scripts/check.sh dev KamoCoreTests linux
 Tests use the tiny harness in `Tests/Support/KamoTest.h` (XCTest does not exist
 on GNUstep). Each module has its own suite in `Tests/<Module>/`, built as
 `<Module>Tests` and registered with CTest.
+
+## Application layout
+
+Every module and `kamo new` agree on this layout (paths relative to
+`app.rootPath`):
+
+```
+my-app/
+  CMakeLists.txt
+  main.m                      creates KamoApplication, boots start/*, runs
+  start/routes.m              void KamoRegisterRoutes(KamoRouter *router)
+  start/kernel.m              void KamoRegisterMiddleware(KamoApplication *app)
+  app/Controllers/            PostsController.{h,m}
+  app/Models/                 Post.{h,m}
+  app/Middleware/
+  app/Validators/
+  app/Views/                  KamoHTML components (Objective-C)
+  database/migrations/        Migration_20261218120000_CreatePosts.m
+  database/seeders/
+  database/app.sqlite3        default SQLite file (DB_PATH)
+  resources/views/            templates, extension .kamo (posts/index.kamo)
+  resources/css/app.css       Tailwind entry (optional)
+  public/                     static files served as-is
+  .env
+```
+
+## Environment variables
+
+| Variable          | Default                  | Used by |
+|-------------------|--------------------------|---------|
+| `KAMO_ENV`        | `development`            | KamoEnv (`production`, `development`, `test`) |
+| `HOST` / `PORT`   | `0.0.0.0` / `3333`       | KamoApplication serve |
+| `APP_KEY`         | none (required in prod)  | KamoSecurity: session signing/encryption, CSRF |
+| `LOG_LEVEL`       | `info`                   | KamoLogger |
+| `DB_PATH`         | `database/app.sqlite3`   | KamoORM |
+| `SESSION_DRIVER`  | `cookie`                 | KamoSecurity (`cookie`, `memory`, `file`) |
+| `APP_DEBUG`       | `true` unless production | KamoApplication error pages |
