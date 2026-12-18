@@ -4,6 +4,7 @@
 
 #include <limits.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 
 static NSString *KamoRealPath(NSString *path) {
     char resolved[PATH_MAX];
@@ -60,7 +61,16 @@ static NSString *KamoRealPath(NSString *path) {
         [parts addObject:part];
     }
 
-    NSString *root = KamoRealPath(self.directory);
+    // Most requests are not for a file: one stat() of the unresolved path
+    // (same file as below, since ".." was rejected) sends them on cheaply,
+    // before realpath() walks every component of the root.
+    NSString *directory = self.directory;
+    NSString *unresolved = parts.count ? [directory stringByAppendingPathComponent:[parts componentsJoinedByString:@"/"]]
+                                       : directory;
+    struct stat st;
+    if (stat(unresolved.fileSystemRepresentation, &st) != 0) return nil;
+
+    NSString *root = KamoRealPath(directory);
     if (root == nil) return nil;
     NSString *candidate = parts.count ? [root stringByAppendingPathComponent:[parts componentsJoinedByString:@"/"]] : root;
 

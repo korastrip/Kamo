@@ -258,3 +258,62 @@ KAMO_TEST(RouterConcurrentMatching) {
     });
     KTAssertEqual(failures, 0);
 }
+
+KAMO_TEST(RouterSnapshotFollowsChanges) {
+    KamoRouter *router = [KamoRouter new];
+    [router get:@"/a" handler:Noop()];
+    KTAssertEqualObjects(MatchedPattern(router, @"GET", @"/a"), @"/a");
+    KTAssertNil(MatchedPattern(router, @"GET", @"/b"));
+
+    // Routes, names, prefixes and constraints added after a match are seen.
+    [[router get:@"/b/:id" handler:Noop()] as:@"b.show"];
+    KTAssertEqualObjects(MatchedPattern(router, @"GET", @"/b/1"), @"/b/:id");
+    KTAssertEqualObjects([router urlFor:@"b.show" params:@{ @"id": @7 }], @"/b/7");
+
+    KamoRoute *c = [router get:@"/c/:n" handler:Noop()];
+    KTAssertEqualObjects(MatchedPattern(router, @"GET", @"/c/x"), @"/c/:n");
+    [c where:@"n" matches:@"[0-9]+"];
+    KTAssertNil(MatchedPattern(router, @"GET", @"/c/x"));
+    KTAssertEqualObjects(MatchedPattern(router, @"GET", @"/c/12"), @"/c/:n");
+
+    __block KamoRoute *inner = nil;
+    KamoRouteGroup *group = [router group:^{ inner = [router get:@"/d" handler:Noop()]; }];
+    KTAssertEqualObjects(MatchedPattern(router, @"GET", @"/d"), @"/d");
+    [group prefix:@"/api"];
+    KTAssertNil(MatchedPattern(router, @"GET", @"/d"));
+    KTAssertEqualObjects(MatchedPattern(router, @"GET", @"/api/d"), @"/api/d");
+
+    [router resource:@"posts" controller:@"PostsController"];
+    KTAssertEqualObjects(MatchedPattern(router, @"GET", @"/posts/1/edit"), @"/posts/:id/edit");
+    KTAssertNotNil([router routeNamed:@"posts.edit"]);
+    KTAssertNil([router routeNamed:@"missing"]);
+    KTAssertEqual(router.routes.count, 4u + 7u);
+}
+
+KAMO_TEST(RouterMatchingWhileRoutesAreAdded) {
+    KamoRouter *router = [KamoRouter new];
+    [router get:@"/stable/:id" handler:Noop()];
+    __block int failures = 0;
+    NSLock *lock = [NSLock new];
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_async(group, dispatch_get_global_queue(0, 0), ^{
+        for (int i = 0; i < 200; i++) {
+            [router get:[NSString stringWithFormat:@"/added%d", i] handler:Noop()];
+            usleep(100);
+        }
+    });
+    dispatch_apply(4000, dispatch_get_global_queue(0, 0), ^(size_t i) {
+        @autoreleasepool {
+            KamoRouteMatch *match = [router match:@"GET" path:[NSString stringWithFormat:@"/stable/%zu", i]
+                                 methodNotAllowed:NULL];
+            if (![match.params[@"id"] isEqualToString:[NSString stringWithFormat:@"%zu", i]]) {
+                [lock lock];
+                failures++;
+                [lock unlock];
+            }
+        }
+    });
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    KTAssertEqual(failures, 0);
+    KTAssertEqualObjects(MatchedPattern(router, @"GET", @"/added199"), @"/added199");
+}

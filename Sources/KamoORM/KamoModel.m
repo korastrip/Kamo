@@ -177,7 +177,7 @@ static id KamoConvertValue(id value, KamoPropertyKind kind) {
 
 static id KamoSnapshot(id value) {
     if (value == nil) return [NSNull null];
-    if ([value conformsToProtocol:@protocol(NSCopying)]) return [value copy];
+    if (KamoConformsToProtocol(value, @protocol(NSCopying))) return [value copy];
     return value;
 }
 
@@ -754,7 +754,7 @@ static id KamoJSONValue(id value, KamoPropertyKind kind) {
     if (kind == KamoPropertyBool) return [NSNumber numberWithBool:[value boolValue]];
     if ([value isKindOfClass:[NSDate class]]) return KamoDateToString(value);
     if ([value isKindOfClass:[NSData class]]) return [value base64EncodedStringWithOptions:0];
-    if ([value conformsToProtocol:@protocol(KamoJSONRepresentable)]) return [value JSONRepresentation];
+    if (KamoConformsToProtocol(value, @protocol(KamoJSONRepresentable))) return [value JSONRepresentation];
     if ([value isKindOfClass:[NSArray class]]) {
         NSMutableArray *array = [NSMutableArray arrayWithCapacity:[value count]];
         for (id item in value) [array addObject:KamoJSONValue(item, KamoPropertyObject)];

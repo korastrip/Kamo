@@ -631,3 +631,39 @@ KAMO_TEST(AppCommandExceptionsReturnOne) {
     }];
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"explode" ]]), 1);
 }
+
+KAMO_TEST(AppMiddlewareAddedAfterRequestsIsUsed) {
+    KamoApplication *app = TestApp();
+    NSMutableArray *log = [NSMutableArray array];
+    [app.router get:@"/x" handler:^id(KamoContext *ctx) { return @"ok"; }];
+    KTAssertEqualObjects(BodyString([app handleRequest:Req(@"GET", @"/x", nil)]), @"ok");
+
+    [app useBlock:Recorder(log, @"late")];
+    [app.router get:@"/y" handler:^id(KamoContext *ctx) { return @"y"; }];
+    [[app.router get:@"/z" handler:^id(KamoContext *ctx) { return @"z"; }] middleware:@[ @"named" ]];
+    KTAssertEqual([app handleRequest:Req(@"GET", @"/z", nil)].statusCode, 500);
+    [log removeAllObjects];
+    [app registerMiddleware:[KamoBlockMiddleware middlewareWithBlock:Recorder(log, @"named")] named:@"named"];
+
+    KTAssertEqualObjects(BodyString([app handleRequest:Req(@"GET", @"/y", nil)]), @"y");
+    KTAssertEqualObjects(log, (@[ @"late>", @"<late" ]));
+    [log removeAllObjects];
+    KTAssertEqualObjects(BodyString([app handleRequest:Req(@"GET", @"/z", nil)]), @"z");
+    KTAssertEqualObjects(log, (@[ @"late>", @"named>", @"<named", @"<late" ]));
+    KTAssertNotNil([app middlewareNamed:@"named"]);
+    id<KamoMiddleware> none = nil;
+    [app registerMiddleware:none named:@"named"];
+    KTAssertNil([app middlewareNamed:@"named"]);
+}
+
+KAMO_TEST(AppContextKeepsItsApplication) {
+    KamoApplication *app = TestApp();
+    __block KamoContext *kept = nil;
+    [app.router get:@"/" handler:^id(KamoContext *ctx) {
+        kept = ctx;
+        return @"ok";
+    }];
+    [app handleRequest:Req(@"GET", @"/", nil)];
+    KTAssertTrue(kept.app == app);
+    KTAssertTrue(kept.response.request == kept.request);
+}

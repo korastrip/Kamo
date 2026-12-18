@@ -208,7 +208,8 @@ static NSString *KamoParamString(id value) {
 
 /// Returns the captured params, or nil if the path does not match.
 - (NSDictionary<NSString *, NSString *> *)matchSegments:(NSArray<NSString *> *)parts {
-    NSMutableDictionary *params = [NSMutableDictionary dictionary];
+    // Allocated on the first capture: most routes tried for a path do not match.
+    NSMutableDictionary *params = nil;
     NSUInteger j = 0;
     for (KamoRouteSegment *segment in _segments) {
         switch (segment.kind) {
@@ -218,23 +219,27 @@ static NSString *KamoParamString(id value) {
                 break;
             case KamoSegmentParam:
                 if (j >= parts.count || ![self value:parts[j] satisfiesConstraintFor:segment.value]) return nil;
+                if (!params) params = [NSMutableDictionary dictionary];
                 params[segment.value] = parts[j++];
                 break;
             case KamoSegmentOptionalParam:
                 if (j < parts.count) {
                     if (![self value:parts[j] satisfiesConstraintFor:segment.value]) return nil;
+                    if (!params) params = [NSMutableDictionary dictionary];
                     params[segment.value] = parts[j++];
                 }
                 break;
             case KamoSegmentWildcard: {
                 NSArray *rest = [parts subarrayWithRange:NSMakeRange(j, parts.count - j)];
+                if (!params) params = [NSMutableDictionary dictionary];
                 params[@"*"] = [rest componentsJoinedByString:@"/"];
                 j = parts.count;
                 break;
             }
         }
     }
-    return j == parts.count ? params : nil;
+    if (j != parts.count) return nil;
+    return params ?: @{};
 }
 
 /// Negative if the receiver is more specific than `other`.
@@ -351,13 +356,25 @@ static NSString *KamoParamString(id value) {
 
 #pragma mark - KamoRouter
 
+/// The compiled routes as of one change of the router. Immutable once published.
+@interface KamoRouterSnapshot : NSObject
+@property (nonatomic, copy) NSArray<KamoRoute *> *table;
+@property (nonatomic, copy) NSDictionary<NSString *, KamoRoute *> *namedRoutes;
+@end
+
+@implementation KamoRouterSnapshot
+@end
+
 @implementation KamoRouter {
     NSMutableArray<KamoRoute *> *_routes;
     NSMutableArray<KamoRouteGroup *> *_groupStack;
     NSLock *_lock;
-    // Rebuilt lazily after any change; read without the lock once taken.
-    NSArray<KamoRoute *> *_table;
-    NSDictionary<NSString *, KamoRoute *> *_namedRoutes;
+    // The current KamoRouterSnapshot (unretained; NULL after a change), read
+    // with an atomic load and no lock on every match. It is rebuilt lazily
+    // under _lock. Published snapshots are never released before the router,
+    // since a reader may still use one: routes change at boot, so few exist.
+    void *_snapshot;
+    NSMutableArray<KamoRouterSnapshot *> *_snapshots;
 }
 
 - (instancetype)init {
@@ -365,14 +382,19 @@ static NSString *KamoParamString(id value) {
         _routes = [NSMutableArray array];
         _groupStack = [NSMutableArray array];
         _lock = [NSLock new];
+        _snapshots = [NSMutableArray array];
     }
     return self;
 }
 
+// Call with _lock held.
+- (void)discardSnapshot {
+    __atomic_store_n(&_snapshot, NULL, __ATOMIC_RELEASE);
+}
+
 - (void)invalidate {
     [_lock lock];
-    _table = nil;
-    _namedRoutes = nil;
+    [self discardSnapshot];
     [_lock unlock];
 }
 
@@ -383,26 +405,35 @@ static NSString *KamoParamString(id value) {
 - (void)removeRoute:(KamoRoute *)route {
     [_lock lock];
     [_routes removeObjectIdenticalTo:route];
-    _table = nil;
-    _namedRoutes = nil;
+    [self discardSnapshot];
     [_lock unlock];
 }
 
-- (NSArray<KamoRoute *> *)table {
+- (KamoRouterSnapshot *)currentSnapshot {
+    void *current = __atomic_load_n(&_snapshot, __ATOMIC_ACQUIRE);
+    if (current) return (__bridge KamoRouterSnapshot *)current;
     [_lock lock];
-    if (_table == nil) {
+    current = _snapshot;
+    if (current == NULL) {
         NSMutableDictionary *named = [NSMutableDictionary dictionary];
         for (KamoRoute *route in _routes) {
             [route compile];
             NSString *name = route.name;
             if (name.length && named[name] == nil) named[name] = route;
         }
-        _table = [_routes copy];
-        _namedRoutes = named;
+        KamoRouterSnapshot *snapshot = [KamoRouterSnapshot new];
+        snapshot.table = _routes;
+        snapshot.namedRoutes = named;
+        [_snapshots addObject:snapshot];
+        current = (__bridge void *)snapshot;
+        __atomic_store_n(&_snapshot, current, __ATOMIC_RELEASE);
     }
-    NSArray *table = _table;
     [_lock unlock];
-    return table;
+    return (__bridge KamoRouterSnapshot *)current;
+}
+
+- (NSArray<KamoRoute *> *)table {
+    return [self currentSnapshot].table;
 }
 
 - (NSArray<KamoRoute *> *)routes {
@@ -419,8 +450,7 @@ static NSString *KamoParamString(id value) {
     route.groups = _groupStack;
     [_lock lock];
     [_routes addObject:route];
-    _table = nil;
-    _namedRoutes = nil;
+    [self discardSnapshot];
     [_lock unlock];
     return route;
 }
@@ -531,11 +561,7 @@ static NSString *KamoParamString(id value) {
 }
 
 - (KamoRoute *)routeNamed:(NSString *)name {
-    [self table];
-    [_lock lock];
-    KamoRoute *route = _namedRoutes[name];
-    [_lock unlock];
-    return route;
+    return name ? [self currentSnapshot].namedRoutes[name] : nil;
 }
 
 #pragma mark URLs

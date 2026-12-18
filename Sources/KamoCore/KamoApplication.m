@@ -49,6 +49,14 @@ static void KamoPrintException(id exception) {
     NSLock *_lock;
     NSMutableArray<id<KamoMiddleware>> *_globalMiddleware;
     NSMutableDictionary<NSString *, id<KamoMiddleware>> *_namedMiddleware;
+    // Immutable copies of the two above, published after each change and read
+    // with an atomic load (no lock) by every request. Unretained: every
+    // published copy stays in _middlewareSnapshots until the application goes
+    // away, since a request may still be using it. Middleware is registered
+    // at boot, so there are only a few.
+    void *_globalMiddlewareSnapshot;
+    void *_namedMiddlewareSnapshot;
+    NSMutableArray *_middlewareSnapshots;
     NSMutableDictionary<NSString *, id> *_services;
     NSMutableDictionary<NSString *, KamoCommand *> *_commands;
     dispatch_semaphore_t _serveSemaphore;
@@ -64,6 +72,8 @@ static void KamoPrintException(id exception) {
         _viewGlobals = [NSMutableDictionary dictionary];
         _globalMiddleware = [NSMutableArray array];
         _namedMiddleware = [NSMutableDictionary dictionary];
+        _middlewareSnapshots = [NSMutableArray array];
+        [self publishMiddleware];
         _services = [NSMutableDictionary dictionary];
         _commands = [NSMutableDictionary dictionary];
         _terminal = [KamoTerminal processTerminal];
@@ -73,10 +83,21 @@ static void KamoPrintException(id exception) {
 
 #pragma mark Middleware and services
 
+// Call with _lock held (or from -init).
+- (void)publishMiddleware {
+    NSArray *global = [_globalMiddleware copy];
+    NSDictionary *named = [_namedMiddleware copy];
+    [_middlewareSnapshots addObject:global];
+    [_middlewareSnapshots addObject:named];
+    __atomic_store_n(&_globalMiddlewareSnapshot, (__bridge void *)global, __ATOMIC_RELEASE);
+    __atomic_store_n(&_namedMiddlewareSnapshot, (__bridge void *)named, __ATOMIC_RELEASE);
+}
+
 - (void)use:(id<KamoMiddleware>)middleware {
     if (middleware == nil) return;
     [_lock lock];
     [_globalMiddleware addObject:middleware];
+    [self publishMiddleware];
     [_lock unlock];
 }
 
@@ -92,15 +113,15 @@ static void KamoPrintException(id exception) {
     } else {
         [_namedMiddleware removeObjectForKey:name];
     }
+    [self publishMiddleware];
     [_lock unlock];
 }
 
 - (id<KamoMiddleware>)middlewareNamed:(NSString *)name {
     if (name == nil) return nil;
-    [_lock lock];
-    id<KamoMiddleware> middleware = _namedMiddleware[name];
-    [_lock unlock];
-    return middleware;
+    __unsafe_unretained NSDictionary *named =
+        (__bridge NSDictionary *)__atomic_load_n(&_namedMiddlewareSnapshot, __ATOMIC_ACQUIRE);
+    return named[name];
 }
 
 - (void)setService:(id)service forKey:(NSString *)key {
@@ -131,12 +152,11 @@ static void KamoPrintException(id exception) {
 }
 
 - (void)handleRequest:(KamoRequest *)request response:(KamoResponse *)response {
-    response.request = request;
+    if (response.request != request) response.request = request;
     KamoContext *ctx = [[KamoContext alloc] initWithApplication:self request:request response:response];
 
-    [_lock lock];
-    NSArray *global = [_globalMiddleware copy];
-    [_lock unlock];
+    __unsafe_unretained NSArray *global =
+        (__bridge NSArray *)__atomic_load_n(&_globalMiddlewareSnapshot, __ATOMIC_ACQUIRE);
 
     @try {
         [self runChain:global index:0 context:ctx final:^{
@@ -167,7 +187,10 @@ static void KamoPrintException(id exception) {
     }
     id<KamoMiddleware> middleware = chain[index];
     __block BOOL called = NO;
-    KamoNext next = ^{
+    // Passed as a stack block: it is only copied to the heap if the middleware
+    // keeps it. A heap block per step costs a malloc, and its release takes the
+    // runtime's global associated-objects lock on Apple platforms.
+    [middleware handle:ctx next:^{
         if (called) {
             KamoLogWarn(@"%@ called next() more than once; ignoring", NSStringFromClass([(id)middleware class]));
             return;
@@ -178,8 +201,7 @@ static void KamoPrintException(id exception) {
         } @catch (id exception) {
             [self renderException:exception context:ctx];
         }
-    };
-    [middleware handle:ctx next:next];
+    }];
 }
 
 - (void)dispatchRoute:(KamoContext *)ctx {
@@ -210,7 +232,7 @@ static void KamoPrintException(id exception) {
                                    entry, match.route.pattern];
             }
             [chain addObject:named];
-        } else if ([entry conformsToProtocol:@protocol(KamoMiddleware)] ||
+        } else if (KamoConformsToProtocol(entry, @protocol(KamoMiddleware)) ||
                    [entry respondsToSelector:@selector(handle:next:)]) {
             [chain addObject:entry];
         } else {
@@ -279,7 +301,7 @@ static void KamoPrintException(id exception) {
 - (void)renderException:(id)exception context:(KamoContext *)ctx {
     KamoResponse *response = ctx.response;
     @try {
-        if ([exception conformsToProtocol:@protocol(KamoSelfRenderingException)]) {
+        if (KamoConformsToProtocol(exception, @protocol(KamoSelfRenderingException))) {
             [(id<KamoSelfRenderingException>)exception renderInContext:ctx];
             return;
         }

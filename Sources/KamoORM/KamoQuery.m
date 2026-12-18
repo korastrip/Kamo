@@ -47,7 +47,7 @@ static const NSUInteger KamoPreloadChunkSize = 500;
 - (id)JSONRepresentation {
     NSMutableArray *data = [NSMutableArray arrayWithCapacity:_items.count];
     for (id item in _items) {
-        [data addObject:[item conformsToProtocol:@protocol(KamoJSONRepresentable)] ? [item JSONRepresentation] : item];
+        [data addObject:KamoConformsToProtocol(item, @protocol(KamoJSONRepresentable)) ? [item JSONRepresentation] : item];
     }
     return @{
         @"meta": @{

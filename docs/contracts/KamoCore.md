@@ -262,7 +262,7 @@ void KamoRegisterMiddleware(KamoApplication *app) {
 
 | API | Notes |
 |-----|-------|
-| `app`, `request`, `response` | `app` is weak. |
+| `app`, `request`, `response` | All strong: a context lives for one request and nothing long-lived keeps it. |
 | `route`, `params`, `param:` | nil route / empty params during global middleware and on 404. |
 | `locals` | Per-request scratch dictionary, visible to views. |
 | `session`, `auth` | Set by KamoSecurity middleware. |

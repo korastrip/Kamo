@@ -17,7 +17,9 @@ NS_ASSUME_NONNULL_BEGIN
                            response:(KamoResponse *)response NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
-@property (nonatomic, weak, readonly, nullable) KamoApplication *app;
+/// Strong: a context lives for one request and the application never keeps
+/// it, so there is no cycle (and no weak-table lock per request).
+@property (nonatomic, strong, readonly, nullable) KamoApplication *app;
 @property (nonatomic, strong, readonly) KamoRequest *request;
 @property (nonatomic, strong, readonly) KamoResponse *response;
 
