@@ -21,6 +21,11 @@
     return KamoCLIMain(arguments, self.context);
 }
 
+- (void)type:(NSString *)input {
+    self.context.interactive = YES;
+    self.context.terminal.keyReader = KamoCLITestKeys(input);
+}
+
 @end
 
 NSString *KamoCLITestDirectory(NSString *name) {
@@ -35,6 +40,19 @@ NSString *KamoCLITestRead(NSString *root, NSString *relative) {
     return [NSString stringWithContentsOfFile:[root stringByAppendingPathComponent:relative]
                                      encoding:NSUTF8StringEncoding
                                         error:NULL];
+}
+
+KamoTerminal *KamoCLITestTerminal(NSMutableString *output, NSMutableString *errors) {
+    return [KamoTerminal terminalWithOutput:^(NSString *text) { [output appendString:text]; }
+                                      error:^(NSString *text) { [errors appendString:text]; }];
+}
+
+KamoKey *(^KamoCLITestKeys(NSString *input))(void) {
+    NSArray<KamoKey *> *keys = [KamoKey keysFromString:input];
+    __block NSUInteger next = 0;
+    return ^KamoKey *{
+        return next < keys.count ? keys[next++] : [KamoKey key:KamoKeyCancel];
+    };
 }
 
 NSDate *KamoCLITestDate(void) {

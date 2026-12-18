@@ -127,7 +127,7 @@ KAMO_TEST(MakeCommandWritesFilesInProjectFromSubdirectory) {
     KamoCLITestRun *run = [KamoCLITestRun runIn:sub];
     KTAssertEqual(([run kamo:@[@"make:controller", @"posts", @"--resource"]]), 0);
     KTAssertContains(KamoCLITestRead(root, @"app/Controllers/PostsController.m"), @"- (id)destroy:");
-    KTAssertContains(run.output, @"create    app/Controllers/PostsController.h");
+    KTAssertContains(run.output, @"DONE:    create app/Controllers/PostsController.h");
     KTAssertContains(run.output, @"[router resource:@\"posts\" controller:@\"PostsController\"]");
 }
 
@@ -142,14 +142,14 @@ KAMO_TEST(MakeCommandRefusesToOverwrite) {
 
     KamoCLITestRun *again = [KamoCLITestRun runIn:root];
     KTAssertEqual(([again kamo:@[@"make:model", @"Posts"]]), 1);
-    KTAssertContains(again.output, @"exists    app/Models/Post.m");
+    KTAssertContains(again.output, @"SKIPPED: create app/Models/Post.m (already exists)");
     KTAssertContains(again.errors, @"--force");
     KTAssertEqualObjects(KamoCLITestRead(root, @"app/Models/Post.m"), @"// mine");
     KTAssertNil(KamoCLITestRead(root, @"app/Models/Post.h"));
 
     KamoCLITestRun *forced = [KamoCLITestRun runIn:root];
     KTAssertEqual(([forced kamo:@[@"make:model", @"post", @"--force"]]), 0);
-    KTAssertContains(forced.output, @"overwrite app/Models/Post.m");
+    KTAssertContains(forced.output, @"DONE:    overwrite app/Models/Post.m");
     KTAssertContains(KamoCLITestRead(root, @"app/Models/Post.m"), @"@implementation Post");
 }
 

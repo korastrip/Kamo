@@ -18,8 +18,12 @@ add_custom_command(
   COMMENT "Embedding kamo project templates"
   VERBATIM)
 
-add_library(KamoCLICore STATIC ${cli_sources} "${cli_template_data}")
-target_include_directories(KamoCLICore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+# KamoTerminal (Foundation only) is shared with application commands; the CLI
+# compiles it directly instead of linking the framework.
+set(cli_terminal "${PROJECT_SOURCE_DIR}/Sources/KamoCore/KamoTerminal.m")
+
+add_library(KamoCLICore STATIC ${cli_sources} "${cli_terminal}" "${cli_template_data}")
+target_include_directories(KamoCLICore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/Sources/KamoCore")
 target_link_libraries(KamoCLICore PUBLIC KamoPlatform)
 target_compile_definitions(KamoCLICore PRIVATE KAMO_CLI_VERSION="${PROJECT_VERSION}")
 

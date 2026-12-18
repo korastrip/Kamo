@@ -1,26 +1,34 @@
 #import <Foundation/Foundation.h>
 #import "KamoCLIArguments.h"
+#import "KamoTerminal.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Where a command runs and where its output goes. Tests swap the writers and
-/// the clock; main.m uses the process defaults.
+/// Where a command runs and where its output goes. Tests swap the writers,
+/// the clock and the terminal's key reader; main.m uses the process defaults.
 @interface KamoCLIContext : NSObject
 
-/// The process's current directory, stdout/stderr, colors when stdout is a TTY
-/// and NO_COLOR is unset.
+/// The process's current directory and +[KamoTerminal processTerminal].
 + (instancetype)processContext;
 
 @property (nonatomic, copy) NSString *workingDirectory;
+/// Output, colors, verbosity and prompts. A plain context (+new) has a
+/// non-interactive terminal without colors.
+@property (nonatomic, strong) KamoTerminal *terminal;
+/// Shortcuts for terminal.output / terminal.errorOutput / terminal.colors /
+/// terminal.interactive.
 @property (nonatomic, copy) void (^standardOutput)(NSString *text);
 @property (nonatomic, copy) void (^standardError)(NSString *text);
 @property (nonatomic) BOOL colors;
+@property (nonatomic) BOOL interactive;
 /// Used for migration timestamps. Defaults to the current date at each read.
 @property (nonatomic, strong, null_resettable) NSDate *now;
 
 - (void)print:(NSString *)format, ... NS_FORMAT_FUNCTION(1, 2);
+/// An ERROR badge on stderr.
 - (void)printError:(NSString *)format, ... NS_FORMAT_FUNCTION(1, 2);
-/// "  create  app/Controllers/PostsController.m", with the verb colored.
+/// "  DONE:    create app/Controllers/PostsController.m". "exists" is shown
+/// as skipped (on stdout), other verbs as done.
 - (void)printStatus:(NSString *)verb path:(NSString *)path;
 /// Wraps text in an ANSI color when colors are on. `code` is e.g. "32" (green).
 - (NSString *)color:(NSString *)code text:(NSString *)text;
@@ -35,7 +43,8 @@ typedef int (^KamoCLIHandler)(KamoCLIContext *context, KamoCLIArguments *argumen
 /// One `kamo` command.
 @interface KamoCLICommand : NSObject
 @property (nonatomic, copy) NSString *name;
-/// "Generators", "Database"... used to group `kamo help`.
+/// Non-empty for commands shown by `kamo list` (grouped by namespace, the
+/// part before ':').
 @property (nonatomic, copy) NSString *group;
 @property (nonatomic, copy) NSString *summary;
 /// Arguments shown after the name in usage ("<name> [--resource]").
@@ -59,5 +68,8 @@ int KamoCLIMain(NSArray<NSString *> *arguments, KamoCLIContext *context);
 
 /// The CLI version ("0.1.0").
 NSString *KamoCLIVersion(void);
+
+/// Built-in command names close to `name` (see KamoTerminalSuggestions).
+NSArray<NSString *> *KamoCLISuggestions(NSString *name, NSArray<NSString *> *extraNames);
 
 NS_ASSUME_NONNULL_END

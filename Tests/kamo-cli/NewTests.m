@@ -122,7 +122,7 @@ KAMO_TEST(KeyGenerateWritesEnv) {
     [[NSFileManager defaultManager] removeItemAtPath:[root stringByAppendingPathComponent:@".env"] error:NULL];
     KamoCLITestRun *created = [KamoCLITestRun runIn:root];
     KTAssertEqual(([created kamo:@[@"key:generate"]]), 0);
-    KTAssertContains(created.output, @"create    .env");
+    KTAssertContains(created.output, @"DONE:    create .env");
     env = KamoCLITestRead(root, @".env");
     KTAssertTrue([KamoCLIEnvValue(env, @"APP_KEY") hasPrefix:@"base64:"]);
     KTAssertContains(env, @"SESSION_DRIVER=cookie");

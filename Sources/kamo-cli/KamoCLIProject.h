@@ -25,5 +25,7 @@ NSString *KamoCLIProjectName(NSString *root);
 /// nothing is written when any file already exists: every conflict is listed
 /// and NO is returned. Prints one status line per file.
 BOOL KamoCLIWriteFiles(NSArray<KamoCLIFile *> *files, NSString *root, BOOL force, KamoCLIContext *context);
+/// Same; the per-file lines are printed only when `list` is YES.
+BOOL KamoCLIWriteFilesListing(NSArray<KamoCLIFile *> *files, NSString *root, BOOL force, KamoCLIContext *context, BOOL list);
 
 NS_ASSUME_NONNULL_END

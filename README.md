@@ -53,7 +53,7 @@ int main(int argc, const char *argv[]) {
   Uses OpenSSL.
 - **Validation**: VineJS-style schemas (`KamoV.string.trim.email`). Failures
   answer 422 JSON or redirect back with errors and old input.
-- **CLI**: `kamo new`, `kamo serve --watch`, `make:*` generators, migrations.
+- **CLI**: `kamo new` (interactive), `kamo serve --watch`, `make:*` generators, migrations, `about`.
 
 ## Requirements
 
@@ -92,11 +92,15 @@ sudo cmake --install build      # the framework (find_package(Kamo)) and bin/kam
 ## Quick start
 
 ```sh
-kamo new blog
+kamo new blog                   # on a terminal: asks about git and the first build
 cd blog
 kamo migration:run
 kamo serve --watch              # http://localhost:3333
 ```
+
+`kamo new` without a name asks for one. Flags answer the questions
+(`--git`/`--no-git`, `--migrate`/`--no-migrate`); in scripts and CI (no
+terminal, or `-n`) nothing is asked.
 
 `kamo new` creates this layout:
 
@@ -271,13 +275,21 @@ if (!user) KamoAbort(401, @"Invalid credentials");
 
 | Command | |
 |---|---|
-| `kamo new <name>` | create an application |
+| `kamo new [name] [--git] [--migrate]` | create an application (interactive on a terminal) |
 | `kamo serve [--watch] [--port N]` | build and run; `--watch` rebuilds and restarts on changes |
 | `kamo build [--release]` | build only |
-| `kamo make:controller Post --resource` | also `make:model -m`, `make:migration`, `make:middleware`, `make:view`, `make:validator`, `make:seeder`, `make:component` |
+| `kamo make:controller Post --resource` | also `make:model` (`-m` migration, `-c`/`-r` controller, `-s` seeder, `-a` all), `make:migration`, `make:middleware`, `make:view`, `make:validator`, `make:seeder`, `make:component` |
 | `kamo migration:run` | also `rollback`, `status`, `reset`, `fresh [--seed]`, `db:seed` |
-| `kamo routes` | print the route table |
+| `kamo routes [-v] [--json]` | print the route table |
 | `kamo key:generate` | write a new `APP_KEY` to `.env` |
+| `kamo about [--json]` | versions, toolchain, the app's settings |
+| `kamo list [namespace]` | every command, the app's included |
+
+Global options: `-q` (errors only), `-v` (more output), `-n` (no questions),
+`--ansi`/`--no-ansi`. A mistyped command gets a "did you mean" (on a terminal,
+kamo offers to run it). Commands an app registers run as `kamo <name>`; set
+`KAMO_BUILD=release` to run them from the release build. See
+[docs/contracts/kamo-cli.md](docs/contracts/kamo-cli.md).
 
 ## Deploying
 

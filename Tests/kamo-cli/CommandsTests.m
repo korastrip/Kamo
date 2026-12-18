@@ -31,9 +31,9 @@ KAMO_TEST(CommandsVersionAndHelp) {
 KAMO_TEST(CommandsUnknownSuggestsClosest) {
     KamoCLITestRun *run = [KamoCLITestRun runIn:NSTemporaryDirectory()];
     KTAssertEqual(([run kamo:@[@"serv"]]), 2);
-    KTAssertContains(run.errors, @"Did you mean `kamo serve`?");
+    KTAssertContains(run.errors, @"Command \"serv\" is not defined. Did you mean \"serve\"?");
     KTAssertEqual(([run kamo:@[@"make:modle", @"x"]]), 2);
-    KTAssertContains(run.errors, @"Did you mean `kamo make:model`?");
+    KTAssertContains(run.errors, @"Did you mean \"make:model\"?");
 }
 
 KAMO_TEST(CommandsEveryCommandHasHelp) {

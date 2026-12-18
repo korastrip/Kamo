@@ -1,8 +1,13 @@
 #import "KamoCLINew.h"
+#import "KamoCLIAbout.h"
+#import "KamoCLIBuild.h"
 #import "KamoCLIEnvFile.h"
+#import "KamoCLIProcess.h"
 #import "KamoCLIGenerators.h"
 #import "KamoCLINames.h"
 #import "KamoCLITemplates.h"
+
+#include <unistd.h>
 
 @implementation KamoCLINewOptions
 
@@ -108,15 +113,102 @@ NSString *KamoCLIRelativePath(NSString *from, NSString *to) {
 
 #pragma mark new
 
+static void PrintLogo(KamoTerminal *t) {
+    NSArray *logo = @[
+        @" _",
+        @"| | ____ _ _ __ ___   ___",
+        @"| |/ / _` | '_ ` _ \\ / _ \\",
+        @"|   < (_| | | | | | | (_) |",
+        @"|_|\\_\\__,_|_| |_| |_|\\___/",
+    ];
+    [t newLine];
+    for (NSString *line in logo) [t line:[@"  " stringByAppendingString:[t style:line codes:@"1;35"]]];
+    [t line:[NSString stringWithFormat:@"  %@", [t gray:[NSString stringWithFormat:@"Objective-C web framework, v%@", KamoCLIVersion()]]]];
+}
+
+// --flag / --no-flag, or nil when neither is given.
+static NSNumber *Toggle(KamoCLIArguments *arguments, NSString *name) {
+    if ([arguments flag:name]) return @YES;
+    if ([arguments flag:[@"no-" stringByAppendingString:name]]) return @NO;
+    return nil;
+}
+
+// A quiet child process: output to a temporary log, returned on failure.
+static int RunQuietly(NSArray<NSString *> *command, NSString *directory, NSString **output) {
+    NSString *log = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                     [NSString stringWithFormat:@"kamo-new-%d.log", (int)getpid()]];
+    NSError *error = nil;
+    int code = KamoCLIRun(command, directory, log, &error);
+    if (output) {
+        *output = code < 0 ? error.localizedDescription
+                           : [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:NULL];
+    }
+    [[NSFileManager defaultManager] removeItemAtPath:log error:NULL];
+    return code;
+}
+
+static BOOL InitializeGit(KamoTerminal *t, NSString *target) {
+    return [t task:@"Initializing a git repository" run:^BOOL(KamoTerminalTask *task) {
+        NSString *output = nil;
+        if (RunQuietly(@[@"git", @"rev-parse", @"--is-inside-work-tree"], target, NULL) == 0) {
+            task.detail = @"already in a repository";
+            return YES;
+        }
+        if (RunQuietly(@[@"git", @"init", @"-q"], target, &output) != 0
+            || RunQuietly(@[@"git", @"add", @"-A"], target, &output) != 0) {
+            [t errorLine:[output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+            return NO;
+        }
+        if (RunQuietly(@[@"git", @"commit", @"-q", @"-m", @"Initial commit"], target, &output) != 0) {
+            task.detail = @"not committed: no git identity";
+        }
+        return YES;
+    }];
+}
+
+static BOOL MigrateNewApp(KamoCLIContext *context, NSString *target) {
+    KamoTerminal *t = context.terminal;
+    NSString *binary = KamoCLIBuildProject(context, target, NO, YES);
+    if (!binary) return NO;
+    __block NSString *output = nil;
+    BOOL ok = [t task:@"Running migrations" run:^BOOL(KamoTerminalTask *task) {
+        return RunQuietly(@[binary, @"migration:run", @"--no-ansi"], target, &output) == 0;
+    }];
+    if (!ok && output.length) [t errorLine:[output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+    return ok;
+}
+
 static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
-    if (arguments.positional.count != 1) {
-        [context printError:@"Usage: kamo new <name> [--kamo-path <dir>] [--kamo-ref <ref>] [--force]"];
+    KamoTerminal *t = context.terminal;
+    if (arguments.positional.count > 1) {
+        [t error:@"Usage: kamo new <name> [--kamo-path <dir>] [--kamo-ref <ref>] [--force]"];
         return 2;
     }
-    NSString *target = [context resolvePath:arguments.positional[0]];
+    NSString *given = arguments.positional.firstObject;
+    if (t.interactive) PrintLogo(t);
+    if (!given) {
+        if (!t.interactive) {
+            [t error:@"Usage: kamo new <name> [--kamo-path <dir>] [--kamo-ref <ref>] [--force]"];
+            return 2;
+        }
+        given = [t text:@"What is the name of your application?"
+            placeholder:@"E.g. blog"
+           defaultValue:nil
+                   hint:@"A directory with this name is created here."
+               validate:^NSString *(NSString *value) {
+                   if (!value.length) return @"The name is required.";
+                   if (!KamoCLIIsValidAppName(value.lastPathComponent)) {
+                       return @"Start with a letter, then use letters, digits, '_' or '-'.";
+                   }
+                   return nil;
+               }];
+        if (!given) return 1;
+    }
+
+    NSString *target = [context resolvePath:given];
     NSString *name = target.lastPathComponent;
     if (!KamoCLIIsValidAppName(name)) {
-        [context printError:@"Invalid application name '%@': start with a letter, then use letters, digits, '_' or '-'.", name];
+        [t error:[NSString stringWithFormat:@"Invalid application name '%@': start with a letter, then use letters, digits, '_' or '-'.", name]];
         return 2;
     }
 
@@ -131,17 +223,16 @@ static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
     if (kamoPath) {
         kamoPath = [context resolvePath:kamoPath];
         if (![fm fileExistsAtPath:[kamoPath stringByAppendingPathComponent:@"Sources/Kamo/Kamo.h"]]) {
-            [context printError:@"--kamo-path %@ is not a Kamo checkout (Sources/Kamo/Kamo.h is missing).", kamoPath];
+            [t error:[NSString stringWithFormat:@"--kamo-path %@ is not a Kamo checkout (Sources/Kamo/Kamo.h is missing).", kamoPath]];
             return 2;
         }
         // A relative --kamo-path stays relative (to the app directory), so the
         // app keeps building from another clone of the same tree.
-        NSString *given = [arguments value:@"kamo-path"];
-        BOOL relative = !given.stringByExpandingTildeInPath.isAbsolutePath;
-        if (relative) {
-            NSString *app = arguments.positional[0].stringByExpandingTildeInPath;
+        NSString *givenPath = [arguments value:@"kamo-path"];
+        if (!givenPath.stringByExpandingTildeInPath.isAbsolutePath) {
+            NSString *app = given.stringByExpandingTildeInPath;
             if (!app.isAbsolutePath) app = [context.workingDirectory stringByAppendingPathComponent:app];
-            options.kamoPath = KamoCLIRelativePath(app, [context.workingDirectory stringByAppendingPathComponent:given]);
+            options.kamoPath = KamoCLIRelativePath(app, [context.workingDirectory stringByAppendingPathComponent:givenPath]);
         } else {
             options.kamoPath = kamoPath;
         }
@@ -152,22 +243,55 @@ static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
     BOOL isDirectory = NO;
     if ([fm fileExistsAtPath:target isDirectory:&isDirectory]) {
         if (!isDirectory) {
-            [context printError:@"%@ exists and is not a directory.", target];
+            [t error:[NSString stringWithFormat:@"%@ exists and is not a directory.", target]];
             return 1;
         }
         NSArray *entries = [fm contentsOfDirectoryAtPath:target error:NULL];
         BOOL empty = entries.count == 0 || (entries.count == 1 && [entries[0] isEqualToString:@".DS_Store"]);
+        if (!empty && !force && t.interactive) {
+            NSNumber *write = [t confirm:[NSString stringWithFormat:@"%@ is not empty. Create the application in it anyway?", given]
+                            defaultValue:NO
+                                    hint:@"Files with the same names are overwritten."];
+            if (!write) return 1;
+            force = write.boolValue;
+        }
         if (!empty && !force) {
-            [context printError:@"%@ already exists and is not empty. Use --force to write into it "
-                                @"(existing files with the same names are overwritten).", target];
+            [t error:[NSString stringWithFormat:@"%@ already exists and is not empty. Use --force to write into it "
+                                                @"(existing files with the same names are overwritten).", target]];
             return 1;
         }
     }
 
-    NSError *error = nil;
-    options.appKey = KamoCLIGenerateAppKey(&error);
-    if (!options.appKey) {
-        [context printError:@"%@", error.localizedDescription];
+    BOOL hasGit = KamoCLIFindExecutable(@"git") != nil;
+    BOOL hasCMake = KamoCLIFindExecutable(@"cmake") != nil;
+    NSNumber *git = Toggle(arguments, @"git");
+    if (git.boolValue && !hasGit) {
+        [t error:@"--git needs git, which was not found in PATH."];
+        return 2;
+    }
+    if (!git) {
+        git = hasGit && t.interactive ? [t confirm:@"Initialize a git repository?" defaultValue:YES hint:nil] : @NO;
+        if (!git) return 1;
+    }
+    NSNumber *migrate = Toggle(arguments, @"migrate");
+    if (migrate.boolValue && !hasCMake) {
+        [t error:@"--migrate needs cmake, which was not found in PATH."];
+        return 2;
+    }
+    if (!migrate) {
+        migrate = hasCMake && t.interactive ? [t confirm:@"Build the app and run the database migrations?" defaultValue:YES
+                                   hint:@"The first build compiles Kamo too: about a minute."] : @NO;
+        if (!migrate) return 1;
+    }
+
+    [t newLine];
+    __block NSError *error = nil;
+    BOOL keyOK = [t task:@"Generating APP_KEY" run:^BOOL(KamoTerminalTask *task) {
+        options.appKey = KamoCLIGenerateAppKey(&error);
+        return options.appKey != nil;
+    }];
+    if (!keyOK) {
+        [t error:error.localizedDescription];
         return 1;
     }
 
@@ -181,15 +305,39 @@ static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
         }
         [files addObject:file];
     }
+    BOOL written = [t task:@"Creating the application files" run:^BOOL(KamoTerminalTask *task) {
+        task.detail = [NSString stringWithFormat:@"%lu files", (unsigned long)files.count];
+        return KamoCLIWriteFilesListing(files, target, force, context, t.verbosity >= KamoVerbosityVerbose);
+    }];
+    if (!written) return 1;
 
-    [context print:@"Creating %@ in %@\n", name, target];
-    if (!KamoCLIWriteFiles(files, target, force, context)) return 1;
+    BOOL ok = YES;
+    if (git.boolValue) ok = InitializeGit(t, target);
+    BOOL migrated = NO;
+    if (ok && migrate.boolValue) {
+        migrated = MigrateNewApp(context, target);
+        ok = migrated;
+    }
 
-    NSString *source = resolvedKamoPath
-        ? [NSString stringWithFormat:@"the checkout in %@", resolvedKamoPath]
-        : [NSString stringWithFormat:@"GitHub (%@) unless Kamo is installed", options.kamoRef];
-    [context print:@"\n%@ Kamo comes from %@.\n\nNext steps:\n  cd %@\n  kamo migration:run\n  kamo serve --watch\n",
-                   [context color:@"32" text:@"Done."], source, arguments.positional[0]];
+    NSString *installed = KamoCLIInstalledKamoPrefix();
+    NSString *source = resolvedKamoPath ? [NSString stringWithFormat:@"the checkout in %@", KamoCLIAbbreviatePath(resolvedKamoPath)]
+                     : installed ? [NSString stringWithFormat:@"the copy installed in %@", KamoCLIAbbreviatePath(installed)]
+                     : [NSString stringWithFormat:@"GitHub (%@), downloaded on the first build", options.kamoRef];
+    if (!ok) {
+        [t error:[NSString stringWithFormat:@"The application was created in %@, but the last step failed (see above).", given]];
+        return 1;
+    }
+
+    NSString *prompt = t.unicode ? @"❯" : @">";
+    NSMutableArray<NSString *> *steps = [NSMutableArray array];
+    [steps addObject:[NSString stringWithFormat:@"%@ cd %@", [t gray:prompt], given]];
+    if (!migrated) [steps addObject:[NSString stringWithFormat:@"%@ kamo migration:run", [t gray:prompt]]];
+    [steps addObject:[NSString stringWithFormat:@"%@ kamo serve --watch", [t gray:prompt]]];
+    [steps addObject:[NSString stringWithFormat:@"%@ Open %@", [t gray:prompt], [t cyan:@"http://localhost:3333"]]];
+    [t newLine];
+    [t sticker:steps title:[NSString stringWithFormat:@"Your Kamo application %@ is ready!", [t green:name]]];
+    [t line:[NSString stringWithFormat:@"\n  %@", [t gray:[NSString stringWithFormat:@"Kamo comes from %@.", source]]]];
+    [t newLine];
     return 0;
 }
 
@@ -207,7 +355,7 @@ static int KeyGenerateCommand(KamoCLIContext *context, KamoCLIArguments *argumen
         return 1;
     }
     if ([arguments flag:@"show"]) {
-        [context print:@"%@", key];
+        context.terminal.output([key stringByAppendingString:@"\n"]);
         return 0;
     }
 
@@ -225,8 +373,8 @@ static int KeyGenerateCommand(KamoCLIContext *context, KamoCLIArguments *argumen
 
     NSString *current = KamoCLIEnvValue(contents, @"APP_KEY");
     if (current.length && ![arguments flag:@"force"]) {
-        [context printError:@"APP_KEY is already set in .env. Replacing it logs everyone out and makes encrypted "
-                            @"values unreadable; use --force to do it anyway."];
+        [context.terminal error:@"APP_KEY is already set in .env. Replacing it logs everyone out and makes encrypted "
+                                @"values unreadable; use --force to do it anyway."];
         return 1;
     }
 
@@ -236,7 +384,7 @@ static int KeyGenerateCommand(KamoCLIContext *context, KamoCLIArguments *argumen
         return 1;
     }
     [context printStatus:created ? @"create" : @"update" path:@".env"];
-    [context print:@"APP_KEY set."];
+    [context.terminal info:@"Application key set successfully."];
     return 0;
 }
 
@@ -245,14 +393,21 @@ NSArray<KamoCLICommand *> *KamoCLIProjectCommands(void) {
     newCommand.name = @"new";
     newCommand.group = @"Project";
     newCommand.summary = @"Create a new application";
-    newCommand.usage = @"<name> [--kamo-path <dir>] [--kamo-ref <ref>] [--force]";
+    newCommand.usage = @"[<name>] [--kamo-path <dir>] [--kamo-ref <ref>] [--git] [--migrate] [--force]";
     newCommand.details = @"Creates <name>/ with routes, middleware, a controller, views, a KamoHTML page, a users\n"
                   @"migration, .env with a fresh APP_KEY, a Dockerfile and a Caddyfile. <name> may be a path;\n"
                   @"its last component names the app and its executable.\n\n"
-                  @"The generated CMakeLists.txt uses an installed Kamo (find_package) if there is one, else the\n"
-                  @"--kamo-path checkout, else fetches https://github.com/korastrip/Kamo at --kamo-ref.";
+                  @"On a terminal, kamo asks for the name when it is missing, whether to initialize a git\n"
+                  @"repository and whether to build the app and run its migrations. The flags answer these\n"
+                  @"questions; with -n (or without a terminal) nothing is asked: no git, no build.\n\n"
+                  @"The generated CMakeLists.txt uses the --kamo-path checkout when one was given, else an\n"
+                  @"installed Kamo (find_package), else fetches https://github.com/korastrip/Kamo at --kamo-ref.";
     newCommand.options = @[[KamoCLIOption option:@"kamo-path" value:@"dir" summary:@"Build against a local Kamo checkout"],
                     [KamoCLIOption option:@"kamo-ref" value:@"ref" summary:@"Git tag or branch to fetch (default: main)"],
+                    [KamoCLIOption flag:@"git" summary:@"Initialize a git repository with a first commit"],
+                    [KamoCLIOption flag:@"no-git" summary:@"Do not initialize a git repository"],
+                    [KamoCLIOption flag:@"migrate" summary:@"Build the app and run its migrations"],
+                    [KamoCLIOption flag:@"no-migrate" summary:@"Do not build the app"],
                     [KamoCLIOption flag:@"force" shortName:@"f" summary:@"Write into a non-empty directory, overwriting files"]];
     newCommand.handler = ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
         return NewCommand(context, arguments);

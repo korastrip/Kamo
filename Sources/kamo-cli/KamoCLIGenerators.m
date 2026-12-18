@@ -198,12 +198,24 @@ NSDate *KamoCLINextMigrationDate(NSString *root, NSDate *now) {
 
 #pragma mark Commands
 
+// "Add to start/routes.m:\n    [router ...];" -> an INFO line with the code
+// lines highlighted under it.
+static void PrintHint(KamoCLIContext *context, NSString *hint) {
+    if (!hint.length) return;
+    KamoTerminal *t = context.terminal;
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *line in [hint componentsSeparatedByString:@"\n"]) {
+        [lines addObject:[line hasPrefix:@"    "] ? [t cyan:[line substringFromIndex:4]] : line];
+    }
+    [t info:[lines componentsJoinedByString:@"\n"]];
+}
+
 typedef NSArray<KamoCLIFile *> *_Nullable (^KamoCLIFileBuilder)(NSString *name, KamoCLIArguments *arguments, NSError **error);
 
 static int RunGenerator(KamoCLIContext *context, KamoCLIArguments *arguments, NSString *command,
                         KamoCLIFileBuilder builder, NSString *_Nullable (^hint)(NSArray<KamoCLIFile *> *files)) {
     if (arguments.positional.count != 1) {
-        [context printError:@"Usage: kamo %@ <name>. See `kamo %@ --help`.", command, command];
+        [context.terminal error:[NSString stringWithFormat:@"Usage: kamo %@ <name>. See `kamo %@ --help`.", command, command]];
         return 2;
     }
     NSString *root = KamoCLIRequireProjectRoot(context);
@@ -212,17 +224,23 @@ static int RunGenerator(KamoCLIContext *context, KamoCLIArguments *arguments, NS
     NSError *error = nil;
     NSArray<KamoCLIFile *> *files = builder(arguments.positional[0], arguments, &error);
     if (!files) {
-        [context printError:@"%@", error.localizedDescription];
+        [context.terminal error:error.localizedDescription];
         return 2;
     }
     if (!KamoCLIWriteFiles(files, root, [arguments flag:@"force"], context)) return 1;
-    NSString *message = hint ? hint(files) : nil;
-    if (message.length) [context print:@"\n%@", message];
+    PrintHint(context, hint ? hint(files) : nil);
     return 0;
 }
 
 static NSString *ClassNameOfFile(KamoCLIFile *file) {
     return file.path.lastPathComponent.stringByDeletingPathExtension;
+}
+
+static NSString *ControllerHint(NSString *className, BOOL resource) {
+    NSString *path = KamoCLISnakeCase(KamoCLIStripSuffix(className, @"Controller"));
+    return resource
+        ? [NSString stringWithFormat:@"Add to start/routes.m:\n    [router resource:@\"%@\" controller:@\"%@\"];", path, className]
+        : [NSString stringWithFormat:@"Add to start/routes.m:\n    [router get:@\"/%@\" action:@\"%@#index\"];", path, className];
 }
 
 static KamoCLIOption *ForceOption(void) {
@@ -234,8 +252,8 @@ static int WriteMigration(KamoCLIContext *context, NSString *root, NSString *nam
     NSArray *existing = KamoCLIExistingMigrations(root, migrationName);
     if (existing.count && !force) {
         for (NSString *path in existing) [context printStatus:@"exists" path:path];
-        [context printError:@"A migration named %@ already exists. Pick another name, or use --force to add one anyway.",
-                            migrationName];
+        [context.terminal error:[NSString stringWithFormat:
+            @"A migration named %@ already exists. Pick another name, or use --force to add one anyway.", migrationName]];
         return 1;
     }
     NSError *error = nil;
@@ -273,28 +291,47 @@ NSArray<KamoCLICommand *> *KamoCLIGeneratorCommands(void) {
                     return KamoCLIControllerFiles(name, resource, error);
                 },
                 ^NSString *(NSArray<KamoCLIFile *> *files) {
-                    NSString *className = ClassNameOfFile(files[0]);
-                    NSString *path = KamoCLISnakeCase(KamoCLIStripSuffix(className, @"Controller"));
-                    return resource
-                        ? [NSString stringWithFormat:@"Add to start/routes.m:\n    [router resource:@\"%@\" controller:@\"%@\"];", path, className]
-                        : [NSString stringWithFormat:@"Add to start/routes.m:\n    [router get:@\"/%@\" action:@\"%@#index\"];", path, className];
+                    return ControllerHint(ClassNameOfFile(files[0]), resource);
                 });
         })];
 
-    [commands addObject:Generator(@"make:model", @"Create a model in app/Models", @"<name> [--migration]",
-        @"The name is singularized: posts and Post both give Post (table posts).",
-        @[[KamoCLIOption flag:@"migration" shortName:@"m" summary:@"Also create a migration for the model's table"]],
+    [commands addObject:Generator(@"make:model", @"Create a model in app/Models",
+        @"<name> [--migration] [--controller] [--resource] [--seed] [--all]",
+        @"The name is singularized: posts and Post both give Post (table posts).\n"
+        @"--controller creates the controller for the model (PostsController), --resource a\n"
+        @"resource controller, --seed a seeder (PostSeeder), --all all of them plus the migration.",
+        @[[KamoCLIOption flag:@"migration" shortName:@"m" summary:@"Also create a migration for the model's table"],
+          [KamoCLIOption flag:@"controller" shortName:@"c" summary:@"Also create a controller for the model"],
+          [KamoCLIOption flag:@"resource" shortName:@"r" summary:@"Also create a resource controller for the model"],
+          [KamoCLIOption flag:@"seed" shortName:@"s" summary:@"Also create a seeder for the model"],
+          [KamoCLIOption flag:@"all" shortName:@"a" summary:@"Migration, seeder and resource controller"]],
         ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
             int status = RunGenerator(context, arguments, @"make:model",
                 ^NSArray *(NSString *name, KamoCLIArguments *args, NSError **error) {
                     return KamoCLIModelFiles(name, error);
                 }, nil);
-            if (status != 0 || ![arguments flag:@"migration"]) return status;
-            NSString *table = KamoCLITableName(KamoCLIModelName(arguments.positional[0]));
-            return WriteMigration(context, KamoCLIFindProjectRoot(context.workingDirectory),
-                                  [@"create_" stringByAppendingString:table], [arguments flag:@"force"]);
+            if (status != 0) return status;
+            BOOL all = [arguments flag:@"all"];
+            BOOL force = [arguments flag:@"force"];
+            NSString *root = KamoCLIFindProjectRoot(context.workingDirectory);
+            NSString *model = KamoCLIModelName(arguments.positional[0]);
+            NSString *table = KamoCLITableName(model);
+            if (all || [arguments flag:@"migration"]) {
+                status = WriteMigration(context, root, [@"create_" stringByAppendingString:table], force);
+                if (status != 0) return status;
+            }
+            if (all || [arguments flag:@"seed"]) {
+                NSArray *files = KamoCLISeederFiles(model, NULL);
+                if (!KamoCLIWriteFiles(files, root, force, context)) return 1;
+            }
+            BOOL resource = all || [arguments flag:@"resource"];
+            if (resource || [arguments flag:@"controller"]) {
+                NSArray<KamoCLIFile *> *files = KamoCLIControllerFiles(model, resource, NULL);
+                if (!KamoCLIWriteFiles(files, root, force, context)) return 1;
+                PrintHint(context, ControllerHint(ClassNameOfFile(files[0]), resource));
+            }
+            return 0;
         })];
-
     [commands addObject:Generator(@"make:migration", @"Create a timestamped migration in database/migrations", @"<name>",
         @"create_posts (or CreatePosts) generates a createTable/dropTable migration for the posts table;\n"
         @"any other name (add_slug_to_posts) generates an empty migration.\n"
@@ -302,7 +339,7 @@ NSArray<KamoCLICommand *> *KamoCLIGeneratorCommands(void) {
         @[],
         ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
             if (arguments.positional.count != 1) {
-                [context printError:@"Usage: kamo make:migration <name>. See `kamo make:migration --help`."];
+                [context.terminal error:@"Usage: kamo make:migration <name>. See `kamo make:migration --help`."];
                 return 2;
             }
             NSString *root = KamoCLIRequireProjectRoot(context);
