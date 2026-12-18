@@ -77,8 +77,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)orWhereNull:(NSString *)column;
 - (instancetype)orWhereNotNull:(NSString *)column;
 /// Parenthesized conditions: the block receives a query to add them to.
-- (instancetype)whereGroup:(void (^)(KamoQuery *group))block;
-- (instancetype)orWhereGroup:(void (^)(KamoQuery *group))block;
+- (instancetype)whereGroup:(NS_NOESCAPE void (^)(KamoQuery *group))block;
+- (instancetype)orWhereGroup:(NS_NOESCAPE void (^)(KamoQuery *group))block;
 /// Raw condition with `?` placeholders: whereRaw:@"length(title) > ?" params:@[@3].
 - (instancetype)whereRaw:(NSString *)sql params:(nullable NSArray *)params;
 - (instancetype)orWhereRaw:(NSString *)sql params:(nullable NSArray *)params;

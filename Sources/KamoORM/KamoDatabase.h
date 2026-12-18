@@ -95,11 +95,11 @@ extern NSExceptionName const KamoDatabaseExceptionName;
 /// returns NO (error code KamoDatabaseErrorRolledBack unless the block set
 /// one) or raises (the exception is re-raised after the rollback). Nested
 /// calls use savepoints.
-- (BOOL)transaction:(BOOL (^)(KamoDatabase *db))block error:(NSError **)error;
+- (BOOL)transaction:(NS_NOESCAPE BOOL (^)(KamoDatabase *db))block error:(NSError **)error;
 
 /// Runs `block` while holding the connection lock, so several calls happen
 /// back to back without other threads in between (e.g. execute + changes).
-- (void)withLock:(void (^)(KamoDatabase *db))block;
+- (void)withLock:(NS_NOESCAPE void (^)(KamoDatabase *db))block;
 
 @property (nonatomic, readonly) BOOL inTransaction;
 

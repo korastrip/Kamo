@@ -372,19 +372,19 @@ typedef NS_ENUM(NSInteger, KamoORMTableCommandType) {
     if (!ok) KamoRaiseDatabaseError(error);
 }
 
-- (void)createTable:(NSString *)name with:(void (^)(KamoTableBuilder *))block {
+- (void)createTable:(NSString *)name with:(NS_NOESCAPE void (^)(KamoTableBuilder *))block {
     KamoTableBuilder *table = [[KamoTableBuilder alloc] initWithTable:name altering:NO];
     block(table);
     [self runAll:[table statementsCreating:NO]];
 }
 
-- (void)createTableIfNotExists:(NSString *)name with:(void (^)(KamoTableBuilder *))block {
+- (void)createTableIfNotExists:(NSString *)name with:(NS_NOESCAPE void (^)(KamoTableBuilder *))block {
     KamoTableBuilder *table = [[KamoTableBuilder alloc] initWithTable:name altering:NO];
     block(table);
     [self runAll:[table statementsCreating:YES]];
 }
 
-- (void)alterTable:(NSString *)name with:(void (^)(KamoTableBuilder *))block {
+- (void)alterTable:(NSString *)name with:(NS_NOESCAPE void (^)(KamoTableBuilder *))block {
     KamoTableBuilder *table = [[KamoTableBuilder alloc] initWithTable:name altering:YES];
     block(table);
     [self runAll:[table statementsCreating:NO]];

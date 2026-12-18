@@ -324,7 +324,7 @@ static NSString *KamoParamString(id value) {
     return self;
 }
 
-- (void)keepActions:(BOOL (^)(NSString *action))keep {
+- (void)keepActions:(NS_NOESCAPE BOOL (^)(NSString *action))keep {
     for (NSString *action in _routesByAction.allKeys) {
         if (!keep(action)) {
             [self.router removeRoute:_routesByAction[action]];
@@ -484,7 +484,7 @@ static NSString *KamoParamString(id value) {
 - (KamoRoute *)patch:(NSString *)p action:(NSString *)a  { return [self route:p methods:@[ @"PATCH" ] action:a]; }
 - (KamoRoute *)delete:(NSString *)p action:(NSString *)a { return [self route:p methods:@[ @"DELETE" ] action:a]; }
 
-- (KamoRouteGroup *)group:(void (^)(void))block {
+- (KamoRouteGroup *)group:(NS_NOESCAPE void (^)(void))block {
     KamoRouteGroup *group = [KamoRouteGroup new];
     group.router = self;
     [_groupStack addObject:group];

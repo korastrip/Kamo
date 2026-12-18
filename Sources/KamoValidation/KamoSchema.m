@@ -190,7 +190,12 @@ NSString *KamoValidationFormatArgument(id value) {
     other.defaultValue = self.defaultValue;
 }
 
-- (instancetype)withStep:(KamoStep)step {
+// Block parameters in this file are __unsafe_unretained, because ARC's retain
+// of a stack block leaks on GNUstep (see KAMO_HEAP_BLOCK in
+// KamoHTTPInternal.h). They are kept through -copy or a strong local
+// (objc_retainBlock copies properly): capturing the parameter itself would
+// capture it unretained.
+- (instancetype)withStep:(__unsafe_unretained KamoStep)step {
     KamoSchema *copy = [self clone];
     copy.steps = [self.steps arrayByAddingObject:[step copy]];
     return copy;
@@ -221,7 +226,7 @@ NSString *KamoValidationFormatArgument(id value) {
 }
 
 - (KamoSchema *(^)(NSString *, KamoRuleBlock))rule {
-    return ^KamoSchema *(NSString *name, KamoRuleBlock block) {
+    return ^KamoSchema *(NSString *name, __unsafe_unretained KamoRuleBlock block) {
         NSString *ruleName = [name copy];
         KamoRuleBlock rule = [block copy];
         return [self withStep:^id(id value, KamoField *field) {
@@ -233,7 +238,7 @@ NSString *KamoValidationFormatArgument(id value) {
 }
 
 - (KamoSchema *(^)(KamoTransformBlock))transform {
-    return ^KamoSchema *(KamoTransformBlock block) {
+    return ^KamoSchema *(__unsafe_unretained KamoTransformBlock block) {
         KamoTransformBlock transform = [block copy];
         return [self withStep:^id(id value, KamoField *field) {
             return transform(value, field) ?: value;
@@ -242,7 +247,7 @@ NSString *KamoValidationFormatArgument(id value) {
 }
 
 - (KamoSchema *(^)(KamoLookupBlock))unique {
-    return ^KamoSchema *(KamoLookupBlock block) {
+    return ^KamoSchema *(__unsafe_unretained KamoLookupBlock block) {
         KamoLookupBlock lookup = [block copy];
         return [self withStep:^id(id value, KamoField *field) {
             if (lookup(value, field)) return value;
@@ -252,7 +257,7 @@ NSString *KamoValidationFormatArgument(id value) {
 }
 
 - (KamoSchema *(^)(KamoLookupBlock))exists {
-    return ^KamoSchema *(KamoLookupBlock block) {
+    return ^KamoSchema *(__unsafe_unretained KamoLookupBlock block) {
         KamoLookupBlock lookup = [block copy];
         return [self withStep:^id(id value, KamoField *field) {
             if (lookup(value, field)) return value;
@@ -385,7 +390,8 @@ KAMO_SCHEMA_COMMON_DYNAMIC
     return [KamoFailure rule:@"string" args:nil defaultMessage:@"The {{ field }} field must be a string"];
 }
 
-- (KamoStringSchema *)stringStep:(NSString *(^)(NSString *))transform {
+- (KamoStringSchema *)stringStep:(__unsafe_unretained NSString *(^)(NSString *))transformParam {
+    NSString *(^transform)(NSString *) = transformParam;
     return [self withStep:^id(id value, KamoField *field) {
         return transform(value);
     }];
@@ -394,7 +400,8 @@ KAMO_SCHEMA_COMMON_DYNAMIC
 - (KamoStringSchema *)check:(NSString *)rule
                        args:(NSDictionary *)args
                     message:(NSString *)message
-                       test:(BOOL (^)(NSString *value))test {
+                       test:(__unsafe_unretained BOOL (^)(NSString *value))testParam {
+    BOOL (^test)(NSString *) = testParam;
     NSString *ruleName = [rule copy];
     NSDictionary *ruleArgs = [args copy];
     NSString *defaultMessage = [message copy];
@@ -598,7 +605,8 @@ KAMO_SCHEMA_COMMON_DYNAMIC
 - (KamoNumberSchema *)check:(NSString *)rule
                        args:(NSDictionary *)args
                     message:(NSString *)message
-                       test:(BOOL (^)(double value))test {
+                       test:(__unsafe_unretained BOOL (^)(double value))testParam {
+    BOOL (^test)(double) = testParam;
     NSString *ruleName = [rule copy];
     NSDictionary *ruleArgs = [args copy];
     NSString *defaultMessage = [message copy];
@@ -838,7 +846,8 @@ KAMO_SCHEMA_COMMON_DYNAMIC
     };
 }
 
-- (KamoDateSchema *)compare:(NSString *)rule date:(NSDate *)date message:(NSString *)message test:(BOOL (^)(NSTimeInterval delta))test {
+- (KamoDateSchema *)compare:(NSString *)rule date:(NSDate *)date message:(NSString *)message test:(__unsafe_unretained BOOL (^)(NSTimeInterval delta))testParam {
+    BOOL (^test)(NSTimeInterval) = testParam;
     NSDate *reference = date;
     NSString *ruleName = [rule copy];
     NSString *defaultMessage = [message copy];
@@ -967,7 +976,8 @@ KAMO_SCHEMA_COMMON_DYNAMIC
 - (KamoArraySchema *)check:(NSString *)rule
                       args:(NSDictionary *)args
                    message:(NSString *)message
-                      test:(BOOL (^)(NSArray *value))test {
+                      test:(__unsafe_unretained BOOL (^)(NSArray *value))testParam {
+    BOOL (^test)(NSArray *) = testParam;
     NSString *ruleName = [rule copy];
     NSDictionary *ruleArgs = [args copy];
     NSString *defaultMessage = [message copy];

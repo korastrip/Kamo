@@ -92,7 +92,7 @@ typedef id _Nullable (^KamoHandler)(KamoContext *ctx);
 - (KamoRoute *)delete:(NSString *)pattern action:(NSString *)action;
 - (KamoRoute *)route:(NSString *)pattern methods:(NSArray<NSString *> *)methods action:(NSString *)action;
 
-- (KamoRouteGroup *)group:(void (^)(void))block;
+- (KamoRouteGroup *)group:(NS_NOESCAPE void (^)(void))block;
 - (KamoRouteResource *)resource:(NSString *)name controller:(NSString *)controller;
 
 /// nil if no route matches the path. `methodNotAllowed` is set to YES when

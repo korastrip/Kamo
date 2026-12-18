@@ -2,6 +2,7 @@
 #import "KamoController.h"
 #import "KamoHTTPException.h"
 #import "KamoLogger.h"
+#import <KamoHTTP/KamoHTTPInternal.h>
 
 #include <signal.h>
 #include <stdio.h>
@@ -160,9 +161,9 @@ static void KamoPrintException(id exception) {
         (__bridge NSArray *)__atomic_load_n(&_globalMiddlewareSnapshot, __ATOMIC_ACQUIRE);
 
     @try {
-        [self runChain:global index:0 context:ctx final:^{
+        [self runChain:global index:0 context:ctx final:KAMO_HEAP_BLOCK(^{
             [self dispatchRoute:ctx];
-        }];
+        })];
     } @catch (id exception) {
         [self renderException:exception context:ctx];
     }
@@ -188,10 +189,10 @@ static void KamoPrintException(id exception) {
     }
     id<KamoMiddleware> middleware = chain[index];
     __block BOOL called = NO;
-    // Passed as a stack block: it is only copied to the heap if the middleware
-    // keeps it. A heap block per step costs a malloc, and its release takes the
-    // runtime's global associated-objects lock on Apple platforms.
-    [middleware handle:ctx next:^{
+    // A stack block on Apple platforms: it is only copied to the heap if the
+    // middleware keeps it. A heap block per step costs a malloc, and its release
+    // takes the runtime's global associated-objects lock there.
+    [middleware handle:ctx next:KAMO_HEAP_BLOCK(^{
         if (called) {
             KamoLogWarn(@"%@ called next() more than once; ignoring", NSStringFromClass([(id)middleware class]));
             return;
@@ -202,7 +203,7 @@ static void KamoPrintException(id exception) {
         } @catch (id exception) {
             [self renderException:exception context:ctx];
         }
-    }];
+    })];
 }
 
 - (void)dispatchRoute:(KamoContext *)ctx {
@@ -242,13 +243,13 @@ static void KamoPrintException(id exception) {
         }
     }
 
-    [self runChain:chain index:0 context:ctx final:^{
+    [self runChain:chain index:0 context:ctx final:KAMO_HEAP_BLOCK(^{
         id result = [self invokeRoute:match.route context:ctx];
         KamoResponse *response = ctx.response;
         if (result != nil && result != response && !response.hasContent) {
             [response send:result];
         }
-    }];
+    })];
 }
 
 - (id)invokeRoute:(KamoRoute *)route context:(KamoContext *)ctx {

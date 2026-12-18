@@ -163,7 +163,7 @@ typedef NS_ENUM(NSInteger, KamoTaskResult) {
 - (KamoTerminalTask *)beginTask:(NSString *)title;
 /// Runs `block` as a task and prints its line with the duration and DONE or
 /// FAIL. Returns the block's result.
-- (BOOL)task:(NSString *)title run:(BOOL (^)(KamoTerminalTask *task))block;
+- (BOOL)task:(NSString *)title run:(NS_NOESCAPE BOOL (^)(KamoTerminalTask *task))block;
 
 #pragma mark Prompts
 

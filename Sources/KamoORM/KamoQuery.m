@@ -292,7 +292,7 @@ static BOOL KamoIsNull(id value) {
     return self;
 }
 
-- (instancetype)whereGroup:(void (^)(KamoQuery *))block isOr:(BOOL)isOr {
+- (instancetype)whereGroup:(NS_NOESCAPE void (^)(KamoQuery *))block isOr:(BOOL)isOr {
     KamoQuery *group = [[KamoQuery alloc] initWithTable:_tableName database:_database modelClass:_modelClass];
     block(group);
     NSMutableArray *bindings = [NSMutableArray new];
@@ -301,11 +301,11 @@ static BOOL KamoIsNull(id value) {
     return self;
 }
 
-- (instancetype)whereGroup:(void (^)(KamoQuery *))block {
+- (instancetype)whereGroup:(NS_NOESCAPE void (^)(KamoQuery *))block {
     return [self whereGroup:block isOr:NO];
 }
 
-- (instancetype)orWhereGroup:(void (^)(KamoQuery *))block {
+- (instancetype)orWhereGroup:(NS_NOESCAPE void (^)(KamoQuery *))block {
     return [self whereGroup:block isOr:YES];
 }
 
@@ -382,12 +382,15 @@ static BOOL KamoIsNull(id value) {
 }
 
 - (instancetype)preload:(NSString *)relation query:(void (^)(KamoQuery *))block {
+    // Copied before any message send, so ARC does not retain the parameter: a
+    // retained stack block leaks on GNUstep (see KAMO_HEAP_BLOCK).
+    void (^query)(KamoQuery *) = [block copy];
     if (!_modelClass) {
         [NSException raise:NSInvalidArgumentException format:@"preload: needs a model query"];
     }
     KamoORMPreload *preload = [KamoORMPreload new];
     preload.name = relation;
-    preload.block = block;
+    preload.block = query;
     [_preloads addObject:preload];
     return self;
 }

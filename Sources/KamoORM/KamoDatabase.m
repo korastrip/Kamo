@@ -271,7 +271,7 @@ static NSError *KamoMakeError(NSInteger code, NSString *message, NSString *sql) 
 
 #pragma mark Statements
 
-- (void)withLock:(void (^)(KamoDatabase *))block {
+- (void)withLock:(NS_NOESCAPE void (^)(KamoDatabase *))block {
     [_lock lock];
     @try {
         block(self);
@@ -502,7 +502,7 @@ static id KamoColumnValue(sqlite3_stmt *stmt, int i) {
     return result;
 }
 
-- (BOOL)transaction:(BOOL (^)(KamoDatabase *))block error:(NSError **)error {
+- (BOOL)transaction:(NS_NOESCAPE BOOL (^)(KamoDatabase *))block error:(NSError **)error {
     [_lock lock];
     @try {
         NSInteger depth = _transactionDepth;

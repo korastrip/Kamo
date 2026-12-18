@@ -46,7 +46,7 @@ typedef id _Nonnull (^KamoStep)(id value, KamoField *field);
 - (instancetype)clone;
 /// Subclasses copy their own configuration, then call super.
 - (void)copyConfigurationTo:(KamoSchema *)other;
-- (instancetype)withStep:(KamoStep)step;
+- (instancetype)withStep:(__unsafe_unretained KamoStep)step;
 
 /// YES when the value counts as not provided (nil, NSNull, "").
 - (BOOL)isMissing:(nullable id)value;

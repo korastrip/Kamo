@@ -393,3 +393,27 @@ KAMO_TEST(UnexpectedTypesNeverCrash) {
     KTAssertNil(KTValidate(KamoV.object(@{}), nil, &out));
     KTAssertEqualObjects(out, @{});
 }
+
+// Steps must keep what they need and free it with the schema (a stack block
+// retained by ARC leaks on GNUstep; an unretained capture would crash).
+KAMO_TEST(SchemaStepsAreReleasedWithTheSchema) {
+    __weak id weakCanary = nil;
+    @autoreleasepool {
+        NSObject *canary = [NSObject new];
+        weakCanary = canary;
+        KamoSchema *schema = KamoV.string.trim.minLength(2).maxLength(5)
+            .rule(@"canary", ^NSString *(id value, KamoField *field) { return canary ? nil : @"gone"; })
+            .transform(^id(id value, KamoField *field) { return [value stringByAppendingString:@"!"]; });
+        KamoSchema *list = KamoV.array(KamoV.number.min(1)).minLength(1);
+        KamoSchema *date = KamoV.date.after([NSDate dateWithTimeIntervalSince1970:0]);
+        canary = nil;
+        KTAssertNotNil(weakCanary);
+        KamoValidationErrors *errors = nil;
+        KTAssertEqualObjects([KamoValidator validateValue:@" abc " schema:schema field:@"f" errors:&errors], @"abc!");
+        KTAssertNil([KamoValidator validateValue:@"a" schema:schema field:@"f" errors:&errors]);
+        KTAssertEqualObjects([KamoValidator validateValue:@[ @2 ] schema:list field:@"l" errors:&errors], (@[ @2 ]));
+        KTAssertNil([KamoValidator validateValue:@[ @0 ] schema:list field:@"l" errors:&errors]);
+        KTAssertNotNil([KamoValidator validateValue:@"2020-01-01" schema:date field:@"d" errors:&errors]);
+    }
+    KTAssertNil(weakCanary);
+}

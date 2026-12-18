@@ -85,13 +85,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// For data changes inside a migration.
 @property (nonatomic, strong, readonly) KamoDatabase *database;
 
-- (void)createTable:(NSString *)name with:(void (^)(KamoTableBuilder *table))block;
-- (void)createTableIfNotExists:(NSString *)name with:(void (^)(KamoTableBuilder *table))block;
+- (void)createTable:(NSString *)name with:(NS_NOESCAPE void (^)(KamoTableBuilder *table))block;
+- (void)createTableIfNotExists:(NSString *)name with:(NS_NOESCAPE void (^)(KamoTableBuilder *table))block;
 /// Adds columns, renames/drops columns, adds/drops indexes. SQLite cannot add
 /// a PRIMARY KEY or UNIQUE column, nor a NOT NULL column without a non-null
 /// default: those raise NSInvalidArgumentException. Use unique:/index: for
 /// indexes. Changing a column type means creating a new table and copying.
-- (void)alterTable:(NSString *)name with:(void (^)(KamoTableBuilder *table))block;
+- (void)alterTable:(NSString *)name with:(NS_NOESCAPE void (^)(KamoTableBuilder *table))block;
 - (void)dropTable:(NSString *)name;
 - (void)dropTableIfExists:(NSString *)name;
 - (void)renameTable:(NSString *)from to:(NSString *)to;

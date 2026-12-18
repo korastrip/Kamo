@@ -64,6 +64,20 @@ must be thread-safe.
   `en_US_POSIX` locale over newer formatter classes; don't rely on the exact
   text of `-description`; NSJSONSerialization and NSPropertyListSerialization
   both work.
+- Two clang + libobjc2 pitfalls that only show in optimized (Release) builds,
+  which CI therefore also tests on Linux:
+  - libobjc2's `objc_retain` copies a stack block and returns the copy, but
+    optimized ARC releases the original, so the copy and what it captures
+    leak. A method or block that takes a block parameter and calls it
+    synchronously declares it `NS_NOESCAPE`, or `__unsafe_unretained` when it
+    copies it (keep it through a strong local, never capture the parameter
+    itself). A block literal handed to code that may retain it, such as the
+    `next` given to a middleware, goes through `KAMO_HEAP_BLOCK`
+    (KamoHTTPInternal.h).
+  - A bare `@throw;` in `@catch (T *e)` over-releases `e` at -O2. Write
+    `@throw e;`.
+- libdispatch on GNUstep has no autorelease pools: event handlers that create
+  objects wrap their body in `@autoreleasepool`.
 
 ## Building and testing
 

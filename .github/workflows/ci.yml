@@ -50,6 +50,9 @@ jobs:
             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
             cmake --build build
             ctest --test-dir build --output-on-failure
+            cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DKAMO_BUILD_TESTS=ON
+            cmake --build build-release
+            ctest --test-dir build-release --output-on-failure
             cd Examples/blog
             cmake -S . -B build -G Ninja
             cmake --build build

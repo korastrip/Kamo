@@ -203,7 +203,7 @@ static NSError *KVForeignError(NSException *exception, NSString *file) {
                            }];
 }
 
-- (nullable NSString *)renderLoading:(KVTemplate * (^)(void))load
+- (nullable NSString *)renderLoading:(NS_NOESCAPE KVTemplate * (^)(void))load
                                 data:(NSDictionary *)data
                              display:(NSString *)display
                                error:(NSError **)error {

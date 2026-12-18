@@ -667,3 +667,31 @@ KAMO_TEST(AppContextKeepsItsApplication) {
     KTAssertTrue(kept.app == app);
     KTAssertTrue(kept.response.request == kept.request);
 }
+
+// Blocks handed down the middleware chain must not keep the request alive
+// (on GNUstep, an optimized ARC callee that retains a stack block leaks it).
+KAMO_TEST(AppRequestReleasesItsContext) {
+    KamoApplication *app = TestApp();
+    [app use:[KamoBlockMiddleware middlewareWithBlock:^(KamoContext *ctx, KamoNext next) { next(); }]];
+    [app registerMiddleware:[KamoBlockMiddleware middlewareWithBlock:^(KamoContext *ctx, KamoNext next) { next(); }]
+                      named:@"pass"];
+    __block KamoContext *seen = nil;
+    [[app.router get:@"/" handler:^id(KamoContext *ctx) {
+        seen = ctx;
+        return @"ok";
+    }] middleware:@[ @"pass" ]];
+    for (int i = 0; i < 3; i++) {
+        __weak KamoContext *weakContext = nil;
+        __weak KamoResponse *weakResponse = nil;
+        @autoreleasepool {
+            KamoResponse *response = [KamoResponse new];
+            [app handleRequest:Req(@"GET", @"/", nil) response:response];
+            KTAssertEqual(response.statusCode, 200);
+            weakContext = seen;
+            weakResponse = response;
+            seen = nil;
+        }
+        KTAssertNil(weakContext);
+        KTAssertNil(weakResponse);
+    }
+}

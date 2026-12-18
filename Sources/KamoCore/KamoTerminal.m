@@ -679,7 +679,7 @@ static NSString *Env(const char *name) {
     [self row:task.title detail:[parts componentsJoinedByString:@" "]];
 }
 
-- (BOOL)task:(NSString *)title run:(BOOL (^)(KamoTerminalTask *))block {
+- (BOOL)task:(NSString *)title run:(NS_NOESCAPE BOOL (^)(KamoTerminalTask *))block {
     KamoTerminalTask *task = [self beginTask:title];
     BOOL ok = NO;
     @try {
