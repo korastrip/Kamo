@@ -15,6 +15,9 @@ Everything that signs or encrypts derives its keys from `APP_KEY`:
 `+[KamoEncrypter defaultEncrypter]` reads it from `[KamoEnv sharedEnv]` on
 first use. Missing key: **raises in production**; in development/test it logs a
 warning and uses an ephemeral random key (sessions die on restart).
+KamoSessionMiddleware resolves the key on its first request, not when it is
+created, so app commands (`help`, `migration:run`...) run without APP_KEY; in
+production without a key every request answers 500 and the log says why.
 
 Two keys are derived with HKDF-SHA256 (salt `kamo`, info `kamo:encrypt` /
 `kamo:sign`). Every encrypt/sign call takes a `purpose` string mixed into the

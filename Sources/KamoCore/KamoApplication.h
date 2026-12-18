@@ -95,8 +95,23 @@ typedef int (^KamoCommandHandler)(KamoApplication *app, NSArray<NSString *> *arg
 ///   help                                   list commands
 ///   <registered command> [args...]         run it and return its exit code
 /// HOST and PORT default to the HOST/PORT env vars, then 0.0.0.0:3333.
+/// An exception escaping a command or the server start prints
+/// "error: <name>: <reason>" on stderr and returns 1.
 - (int)runWithArguments:(NSArray<NSString *> *)arguments;
 
 @end
+
+/// Recommended main(): creates the application, runs `boot` (middleware,
+/// routes, module setup) and then -runWithArguments:. An exception raised by
+/// `boot` prints "error: <name>: <reason>" on stderr and returns 1. This
+/// matters on GNUstep, where an uncaught exception aborts silently.
+///
+///     int main(int argc, const char *argv[]) {
+///         return KamoApplicationMain(argc, argv, ^(KamoApplication *app) {
+///             KamoRegisterMiddleware(app);
+///             KamoRegisterRoutes(app.router);
+///         });
+///     }
+int KamoApplicationMain(int argc, const char *_Nonnull argv[_Nullable], void (^_Nullable boot)(KamoApplication *app));
 
 NS_ASSUME_NONNULL_END

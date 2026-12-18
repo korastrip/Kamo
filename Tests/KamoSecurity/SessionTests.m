@@ -395,3 +395,26 @@ KAMO_TEST(SessionConcurrentRequests) {
     });
     KTAssertEqual(store.count, 32);
 }
+
+KAMO_TEST(SessionMissingAppKeyInProductionFailsOnFirstRequestOnly) {
+    KamoEnv *env = [KamoEnv sharedEnv];
+    NSString *savedEnv = [env get:@"KAMO_ENV"], *savedKey = [env get:@"APP_KEY"];
+    [env set:@"KAMO_ENV" value:@"production"];
+    [env set:@"APP_KEY" value:nil];
+    [KamoEncrypter setDefaultEncrypter:nil];
+    @try {
+        // Booting (and running CLI commands) must not need the key.
+        KamoSessionMiddleware *middleware = nil;
+        KTAssertNoThrow(middleware = [KamoSessionMiddleware middleware]);
+        KamoApplication *app = [KamoApplication new];
+        app.debug = NO;
+        [app use:middleware];
+        [app.router get:@"/" handler:^id(KamoContext *ctx) { return @"x"; }];
+        KTAssertEqual(KSSend(app, nil, @"GET", @"/", nil, nil).statusCode, 500);
+        KTAssertThrows([KamoEncrypter defaultEncrypter]);
+    } @finally {
+        [env set:@"KAMO_ENV" value:savedEnv];
+        [env set:@"APP_KEY" value:savedKey];
+        [KamoEncrypter setDefaultEncrypter:nil];
+    }
+}

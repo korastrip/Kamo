@@ -9,12 +9,10 @@ HTTP errors, `.env` and logging.
 
 ```objc
 int main(int argc, const char *argv[]) {
-    @autoreleasepool {
-        KamoApplication *app = [KamoApplication new];
+    return KamoApplicationMain(argc, argv, ^(KamoApplication *app) {
         KamoRegisterMiddleware(app);       // start/kernel.m
         KamoRegisterRoutes(app.router);    // start/routes.m
-        return [app runWithArguments:NSProcessInfo.processInfo.arguments];
-    }
+    });
 }
 ```
 
@@ -46,6 +44,26 @@ int main(int argc, const char *argv[]) {
 `serve` blocks until SIGINT/SIGTERM (handled with dispatch sources) or
 `[app stop]`, then stops the server and returns 0. Unknown command: help on
 stderr, exit 1.
+
+An exception escaping `runWithArguments:` (a command, the server start)
+prints `error: <name>: <reason>` on stderr and returns 1.
+
+Boot code that runs before `runWithArguments:` (kernel.m, routes.m, module
+setup) should go through `KamoApplicationMain`. On GNUstep an uncaught
+exception aborts silently (SIGTRAP/SIGABRT, no message, and no uncaught
+exception handler is called), so:
+
+```objc
+int main(int argc, const char *argv[]) {
+    return KamoApplicationMain(argc, argv, ^(KamoApplication *app) {
+        KamoRegisterMiddleware(app);
+        KamoRegisterRoutes(app.router);
+    });
+}
+```
+
+An exception raised in the boot block prints `error: <name>: <reason>` and
+exits 1.
 
 ## Request lifecycle
 

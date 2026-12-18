@@ -48,8 +48,12 @@ static NSString *const KamoSessionIdPurpose = @"session-id";
 @end
 
 @implementation KamoSessionMiddleware {
+    NSLock *_lock;
     BOOL _cookieBacked;
 }
+
+@synthesize encrypter = _encrypter;
+@synthesize store = _store;
 
 KAMO_UNAVAILABLE_INIT
 
@@ -60,11 +64,12 @@ KAMO_UNAVAILABLE_INIT
 - (instancetype)initWithConfig:(KamoSessionConfig *)config {
     if ((self = [super init])) {
         _config = [config copy];
-        _encrypter = config.encrypter ?: [KamoEncrypter defaultEncrypter];
+        _lock = [NSLock new];
+        _encrypter = config.encrypter;
         if (config.store) {
             _store = config.store;
         } else if ([config.driver isEqualToString:@"cookie"]) {
-            _store = [[KamoCookieSessionStore alloc] initWithEncrypter:_encrypter];
+            // Needs the encrypter: created on first use (see -store).
         } else if ([config.driver isEqualToString:@"memory"]) {
             _store = [KamoMemorySessionStore new];
         } else if ([config.driver isEqualToString:@"file"]) {
@@ -81,17 +86,48 @@ KAMO_UNAVAILABLE_INIT
     return self;
 }
 
+// The APP_KEY is resolved on the first request, not at construction, so app
+// commands that never serve HTTP (help, migration:run...) work without it.
+// Without a key in production this raises, and the request answers 500 with
+// the reason in the log.
+- (KamoEncrypter *)encrypter {
+    [_lock lock];
+    @try {
+        if (!_encrypter) _encrypter = [KamoEncrypter defaultEncrypter];
+        return _encrypter;
+    } @finally {
+        [_lock unlock];
+    }
+}
+
+- (id<KamoSessionStore>)store {
+    [_lock lock];
+    BOOL missing = (_store == nil);
+    [_lock unlock];
+    KamoEncrypter *encrypter = missing ? self.encrypter : nil;
+    [_lock lock];
+    if (!_store) {
+        _store = [[KamoCookieSessionStore alloc] initWithEncrypter:encrypter];
+        _cookieBacked = YES;
+    }
+    id<KamoSessionStore> store = _store;
+    [_lock unlock];
+    return store;
+}
+
 - (void)handle:(KamoContext *)ctx next:(KamoNext)next {
+    id<KamoSessionStore> store = self.store;
+    KamoEncrypter *encrypter = self.encrypter;
     NSString *raw = [ctx.request cookie:_config.cookieName];
     NSString *sessionId = nil;
     NSDictionary *data = nil;
 
     if (raw.length) {
         if (_cookieBacked) {
-            data = [(id<KamoCookieBackedSessionStore>)_store decodeSessionFromCookie:raw sessionId:&sessionId];
+            data = [(id<KamoCookieBackedSessionStore>)store decodeSessionFromCookie:raw sessionId:&sessionId];
         } else {
-            sessionId = [_encrypter unsign:raw purpose:KamoSessionIdPurpose];
-            if (KamoSessionIdIsValid(sessionId)) data = [_store readSession:sessionId];
+            sessionId = [encrypter unsign:raw purpose:KamoSessionIdPurpose];
+            if (KamoSessionIdIsValid(sessionId)) data = [store readSession:sessionId];
         }
     }
     BOOL isNew = (data == nil);

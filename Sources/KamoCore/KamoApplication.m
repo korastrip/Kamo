@@ -34,6 +34,17 @@ static NSString *KamoEscapeHTML(NSString *string) {
 @implementation KamoCommand
 @end
 
+static void KamoPrintException(id exception) {
+    NSString *message;
+    if ([exception isKindOfClass:[NSException class]]) {
+        message = [NSString stringWithFormat:@"%@: %@", [exception name], [exception reason]];
+    } else {
+        message = [exception description];
+    }
+    fprintf(stderr, "error: %s\n", message.UTF8String ?: "unknown exception");
+    fflush(stderr);
+}
+
 @implementation KamoApplication {
     NSLock *_lock;
     NSMutableArray<id<KamoMiddleware>> *_globalMiddleware;
@@ -419,6 +430,15 @@ static NSString *KamoEscapeHTML(NSString *string) {
 }
 
 - (int)runWithArguments:(NSArray<NSString *> *)arguments {
+    @try {
+        return [self dispatchArguments:arguments];
+    } @catch (id exception) {
+        KamoPrintException(exception);
+        return 1;
+    }
+}
+
+- (int)dispatchArguments:(NSArray<NSString *> *)arguments {
     NSArray *args = arguments.count > 1 ? [arguments subarrayWithRange:NSMakeRange(1, arguments.count - 1)] : @[];
     NSString *name = args.firstObject;
 
@@ -439,12 +459,7 @@ static NSString *KamoEscapeHTML(NSString *string) {
     KamoCommand *command = _commands[name];
     [_lock unlock];
     if (command) {
-        @try {
-            return command.handler(self, rest);
-        } @catch (NSException *exception) {
-            fprintf(stderr, "%s failed: %s\n", name.UTF8String, exception.reason.UTF8String ?: "");
-            return 1;
-        }
+        return command.handler(self, rest);
     }
 
     fprintf(stderr, "Unknown command \"%s\".\n\n%s", name.UTF8String, [self helpText].UTF8String);
@@ -585,3 +600,22 @@ static NSString *KamoEscapeHTML(NSString *string) {
 }
 
 @end
+
+int KamoApplicationMain(int argc, const char *_Nonnull argv[_Nullable], void (^boot)(KamoApplication *app)) {
+    @autoreleasepool {
+        NSMutableArray *arguments = [NSMutableArray array];
+        for (int i = 0; i < argc; i++) {
+            NSString *argument = argv[i] ? [NSString stringWithUTF8String:argv[i]] : nil;
+            if (argument) [arguments addObject:argument];
+        }
+        KamoApplication *app = nil;
+        @try {
+            app = [KamoApplication new];
+            if (boot) boot(app);
+        } @catch (id exception) {
+            KamoPrintException(exception);
+            return 1;
+        }
+        return [app runWithArguments:arguments];
+    }
+}

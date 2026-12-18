@@ -583,3 +583,12 @@ KAMO_TEST(AppConcurrentRequests) {
     });
     KTAssertEqual(failures, 0);
 }
+
+KAMO_TEST(AppCommandExceptionsReturnOne) {
+    KamoApplication *app = TestApp();
+    [app registerCommand:@"explode" summary:@"Raise" handler:^int(KamoApplication *a, NSArray *args) {
+        [NSException raise:NSInvalidArgumentException format:@"bad config"];
+        return 0;
+    }];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"explode" ]]), 1);
+}
