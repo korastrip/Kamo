@@ -92,9 +92,11 @@ extern NSExceptionName const KamoDatabaseExceptionName;
 #pragma mark Transactions
 
 /// Runs `block` in a transaction: commits if it returns YES, rolls back if it
-/// returns NO (error code KamoDatabaseErrorRolledBack unless the block set
-/// one) or raises (the exception is re-raised after the rollback). Nested
-/// calls use savepoints.
+/// returns NO or raises (the exception is re-raised after the rollback).
+/// Nested calls use savepoints. Returns YES once committed. On NO, `error` is
+/// KamoDatabaseErrorRolledBack when the block returned NO (the block cannot
+/// pass its own error through: keep it in a __block variable), or SQLite's
+/// error when BEGIN or COMMIT failed (the transaction is then rolled back).
 - (BOOL)transaction:(NS_NOESCAPE BOOL (^)(KamoDatabase *db))block error:(NSError **)error;
 
 /// Runs `block` while holding the connection lock, so several calls happen

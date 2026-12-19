@@ -67,6 +67,12 @@ NSNumber *rowId = [db insert:@"INSERT INTO tags (name) VALUES (?)" params:@[@"ob
 } error:&error];
 ```
 
+`transaction:error:` returns YES once committed. A block that returns NO gives
+the error `KamoDatabaseErrorRolledBack` (the block cannot hand back an error of
+its own: capture it in a `__block` variable); a failed `BEGIN` or `COMMIT`
+gives SQLite's error, after a rollback. A block that raises is rolled back and
+the exception re-raised.
+
 Bound values: `NSString`, `NSNumber` (integer, double, bool -> 0/1), `NSData`
 (blob), `NSNull`/nil (NULL), `NSDate` (ISO-8601 UTC text
 `2026-12-18T12:00:00.000Z`), `NSDictionary`/`NSArray` (JSON text). Rows map
