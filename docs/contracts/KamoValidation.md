@@ -64,7 +64,7 @@ first failing rule. Rule names (used in errors and message keys) in brackets.
   `.exists(^BOOL(...))` [exists] for database lookups (return YES when OK).
 - **string**: `.trim .toLowerCase .toUpperCase .escape` (HTML) ·
   `.minLength(n) .maxLength(n) .fixedLength(n)` (characters, not UTF-16 units) ·
-  `.email .url .uuid .alpha .alphaNumeric` · `.regex(@"pattern")` (ICU,
+  `.email .url` (http, https, ftp, ftps with a host) `.uuid .alpha .alphaNumeric` · `.regex(@"pattern")` (ICU,
   matches anywhere: anchor with `^...$`) · `.startsWith(s) .endsWith(s)` ·
   `.confirmed` (sibling `<field>_confirmation` must match) ·
   `.sameAs(@"other") .notSameAs(@"other")` · `.in(@[...]) .notIn(@[...])`.
@@ -86,7 +86,7 @@ container, raw `root` data, `meta` (passed to the validator) and
 
 ```objc
 @"email": KamoV.string.trim.email.unique(^BOOL(id value, KamoField *f) {
-    return [[User where:@"email" equals:value] first] == nil;
+    return [[[User query] where:@"email" equals:value] first] == nil;
 }),
 @"slug": KamoV.string.rule(@"slug", ^NSString *(NSString *value, KamoField *f) {
     return [value containsString:@" "] ? @"The {{ field }} must not contain spaces" : nil;

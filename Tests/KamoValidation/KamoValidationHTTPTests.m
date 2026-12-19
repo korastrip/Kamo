@@ -131,6 +131,22 @@ KAMO_TEST(HTTPFormsRedirectBackWithFlash) {
     KTAssertEqualObjects(KTJSONBody(third)[@"flash"], @{});
 }
 
+KAMO_TEST(HTTPOversizedOldInputIsDroppedNot500) {
+    KamoApplication *app = KTApp(YES);
+    NSString *big = [@"" stringByPaddingToLength:4000 withString:@"x" startingAtIndex:0];
+    KamoResponse *response = [app handleRequest:KTRequest(@"POST", @"/signup",
+        @{@"Content-Type": KTForm, @"Accept": @"text/html", @"Host": @"localhost",
+          @"Referer": @"http://localhost/register"},
+        [@"email=bad&password=short&password_confirmation=short&age=30&notes=" stringByAppendingString:big])];
+    KTAssertEqual(response.statusCode, 302);
+    KTAssertEqualObjects([response headerValue:@"Location"], @"http://localhost/register");
+    // The errors still reach the next request; the old input does not.
+    KamoResponse *next = [app handleRequest:KTRequest(@"GET", @"/form", @{@"Cookie": KTCookieHeader(response)}, nil)];
+    NSDictionary *flash = KTJSONBody(next)[@"flash"];
+    KTAssertNotNil(flash[@"errors"][@"email"]);
+    KTAssertNil(flash[@"old"]);
+}
+
 KAMO_TEST(HTTPRedirectFallsBackToRoot) {
     KamoApplication *app = KTApp(YES);
     KamoResponse *response = [app handleRequest:KTRequest(@"POST", @"/signup", @{@"Content-Type": KTForm}, @"email=x")];

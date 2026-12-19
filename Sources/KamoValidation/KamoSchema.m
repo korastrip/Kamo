@@ -500,7 +500,10 @@ KAMO_SCHEMA_COMMON_DYNAMIC
                   test:^BOOL(NSString *value) {
         if ([value rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) return NO;
         NSURL *url = [NSURL URLWithString:value];
-        return url != nil && url.scheme.length > 0 && url.host.length > 0;
+        // Only web schemes: javascript://example.com/%0Aalert(1) has a host too.
+        NSString *scheme = url.scheme.lowercaseString;
+        BOOL web = [@[@"http", @"https", @"ftp", @"ftps"] containsObject:scheme ?: @""];
+        return url != nil && web && url.host.length > 0;
     }];
 }
 

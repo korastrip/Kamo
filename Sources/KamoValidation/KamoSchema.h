@@ -85,7 +85,8 @@ KAMO_SCHEMA_COMMON_MODIFIERS(KamoStringSchema)
 @property (nonatomic, readonly) KamoStringSchema *(^fixedLength)(NSUInteger length);
 // Formats
 @property (nonatomic, readonly) KamoStringSchema *email;
-/// Absolute URL with a scheme and a host (http, https, ftp...).
+/// Absolute URL with a host and an http, https, ftp or ftps scheme (any
+/// case). Other schemes (javascript:, data:, mailto:...) are refused.
 @property (nonatomic, readonly) KamoStringSchema *url;
 @property (nonatomic, readonly) KamoStringSchema *uuid;
 /// ICU regular expression that must match somewhere in the string (anchor it

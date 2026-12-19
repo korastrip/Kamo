@@ -91,6 +91,12 @@ KAMO_TEST(StringFormats) {
     KTAssertEqualObjects(KTRule(KamoV.string.url, @"example.com"), @"url");
     KTAssertEqualObjects(KTRule(KamoV.string.url, @"http://exa mple.com"), @"url");
     KTAssertEqualObjects(KTRule(KamoV.string.url, @"mailto:a@b.com"), @"url");
+    KTAssertEqualObjects(KTRule(KamoV.string.url, @"javascript://example.com/%0Aalert(1)"), @"url");
+    KTAssertEqualObjects(KTRule(KamoV.string.url, @"JAVASCRIPT://example.com/x"), @"url");
+    KTAssertEqualObjects(KTRule(KamoV.string.url, @"data://example.com/x"), @"url");
+    KTAssertEqualObjects(KTRule(KamoV.string.url, @"https:///nohost"), @"url");
+    KTAssertNil(KTRule(KamoV.string.url, @"HTTPS://Example.com"));
+    KTAssertNil(KTRule(KamoV.string.url, @"ftps://files.example.com/a.zip"));
 
     KTAssertNil(KTRule(KamoV.string.uuid, @"123e4567-e89b-12d3-a456-426614174000"));
     KTAssertEqualObjects(KTRule(KamoV.string.uuid, @"123e4567e89b12d3a456426614174000"), @"uuid");
