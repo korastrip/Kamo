@@ -82,7 +82,9 @@ the flags do not already answer:
    instead of failing when the directory is not empty and `--force` is absent.
 3. "Initialize a git repository?" (default yes; only when `git` is in PATH).
 4. "Build the app and run the database migrations?" (default yes; only when
-   `cmake` is in PATH).
+   `cmake` is in PATH). Its hint says the first build compiles Kamo too
+   ("about a minute") when it will: with `--kamo-path`, or when no installed
+   Kamo is found (fetched from GitHub); with an installed Kamo there is none.
 
 Without a terminal nothing is asked: no git repository, no build (the
 behaviour of earlier versions). Then it runs, as task rows:

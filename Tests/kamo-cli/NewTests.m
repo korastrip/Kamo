@@ -95,6 +95,12 @@ KAMO_TEST(NewValidatesArguments) {
     KTAssertNil(KamoCLITestRead(dir, @"blog/main.m"));
 }
 
+KAMO_TEST(NewBuildHintOnlyWhenKamoIsCompiled) {
+    KTAssertNil(KamoCLINewBuildHint(nil, @"/usr/local"));
+    KTAssertContains(KamoCLINewBuildHint(nil, nil), @"downloads and compiles Kamo");
+    KTAssertContains(KamoCLINewBuildHint(@"~/src/Kamo", @"/usr/local"), @"compiles Kamo from ~/src/Kamo");
+}
+
 KAMO_TEST(NewAcceptsAPath) {
     NSString *dir = KamoCLITestDirectory(@"new-path");
     KamoCLITestRun *run = [KamoCLITestRun runIn:dir];

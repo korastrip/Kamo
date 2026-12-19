@@ -25,6 +25,11 @@ NSString *KamoCLIRelativePath(NSString *from, NSString *to);
 /// Every file of a new application, relative to its directory.
 NSArray<KamoCLIFile *> *KamoCLINewProjectFiles(KamoCLINewOptions *options);
 
+/// The hint under "Build the app and run the database migrations?": how long
+/// the first build takes when it compiles Kamo (from `kamoPath`, or fetched
+/// from GitHub), nil when it uses the Kamo installed in `installedPrefix`.
+NSString *_Nullable KamoCLINewBuildHint(NSString *_Nullable kamoPath, NSString *_Nullable installedPrefix);
+
 /// `new` and `key:generate`.
 NSArray<KamoCLICommand *> *KamoCLIProjectCommands(void);
 

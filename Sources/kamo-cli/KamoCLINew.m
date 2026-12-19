@@ -186,6 +186,12 @@ static NSString *NewUsageError(NSString *problem) {
                                       problem, NewOptionsUsage];
 }
 
+NSString *KamoCLINewBuildHint(NSString *kamoPath, NSString *installedPrefix) {
+    if (kamoPath) return [NSString stringWithFormat:@"The first build compiles Kamo from %@ too: about a minute.", kamoPath];
+    if (installedPrefix) return nil;
+    return @"The first build downloads and compiles Kamo too: about a minute.";
+}
+
 static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
     KamoTerminal *t = context.terminal;
     if (arguments.positional.count > 1) {
@@ -286,9 +292,11 @@ static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
         [t error:@"--migrate needs cmake, which was not found in PATH."];
         return 2;
     }
+    NSString *installed = KamoCLIInstalledKamoPrefix();
     if (!migrate) {
+        NSString *hint = KamoCLINewBuildHint(resolvedKamoPath ? KamoCLIAbbreviatePath(resolvedKamoPath) : nil, installed);
         migrate = hasCMake && t.interactive ? [t confirm:@"Build the app and run the database migrations?" defaultValue:YES
-                                   hint:@"The first build compiles Kamo too: about a minute."] : @NO;
+                                   hint:hint] : @NO;
         if (!migrate) return 1;
     }
 
@@ -327,7 +335,6 @@ static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
         ok = migrated;
     }
 
-    NSString *installed = KamoCLIInstalledKamoPrefix();
     NSString *source = resolvedKamoPath ? [NSString stringWithFormat:@"the checkout in %@", KamoCLIAbbreviatePath(resolvedKamoPath)]
                      : installed ? [NSString stringWithFormat:@"the copy installed in %@", KamoCLIAbbreviatePath(installed)]
                      : [NSString stringWithFormat:@"GitHub (%@), downloaded on the first build", options.kamoRef];
