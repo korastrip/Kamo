@@ -231,7 +231,9 @@ Unknown command names are resolved in this order:
    the namespace is one kamo knows (`db:wipe`) or when no built-in command is
    close (`cache:clear`); a typo of a built-in (`migraton:run`) is not.
 3. Inside an app, a name without a colon that no built-in command resembles:
-   forwarded (the app reports it if it does not know it either).
+   forwarded. An app that does not know it either answers like kamo:
+   `ERROR  Command "foo" is not defined.` with its "Did you mean" or
+   ``Run `kamo list` to see every command.``, exit 2.
 4. Otherwise: `ERROR  Command "serv" is not defined. Did you mean "serve"?`
    (or a `⇂` list: up to 5 close names by edit distance or prefix, or every
    command of a namespace when the name is one, such as `make`), exit 2. On a terminal kamo asks

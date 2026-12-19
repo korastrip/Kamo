@@ -558,7 +558,7 @@ KAMO_TEST(AppRunsRegisteredCommands) {
     KTAssertEqualObjects(received, (@[ @"--", @"-h" ]));
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"routes" ]]), 0);
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"help" ]]), 0);
-    KTAssertEqual(([app runWithArguments:@[ @"./app", @"unknown-command" ]]), 1);
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"unknown-command" ]]), 2);
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"serve", @"--port", @"99999" ]]), 1);
 }
 
@@ -602,8 +602,20 @@ KAMO_TEST(AppCommandOutputUsesTheTerminal) {
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"help" ]]), 0);
     KTAssertContains(output, @" cache\n  cache:clear");
 
-    KTAssertEqual(([app runWithArguments:@[ @"./app", @"cache:clera" ]]), 1);
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"cache:clera" ]]), 2);
     KTAssertContains(errors, @"ERROR  Command \"cache:clera\" is not defined. Did you mean \"cache:clear\"?");
+    [errors setString:@""];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"zzz" ]]), 2);
+    KTAssertContains(errors, @"ERROR  Command \"zzz\" is not defined. Run `./app help` to see every command.");
+    // Run by kamo: kamo's own list.
+    setenv("KAMO_CLI", "1", 1);
+    [errors setString:@""];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"zzz" ]]), 2);
+    KTAssertContains(errors, @"ERROR  Command \"zzz\" is not defined. Run `kamo list` to see every command.");
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"cache:clear", @"-h" ]]), 0);
+    KTAssertContains(output, @"Usage:\n  kamo cache:clear [arguments...]\n");
+    unsetenv("KAMO_CLI");
 
     // --ansi / --no-ansi are applied and removed before the command runs.
     [output setString:@""];

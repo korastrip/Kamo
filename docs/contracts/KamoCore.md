@@ -69,7 +69,10 @@ those without a namespace first.
 `serve` blocks until SIGINT/SIGTERM (handled with dispatch sources) or
 `[app stop]`, then stops the server and returns 0. Unknown command:
 `ERROR  Command "x" is not defined.` with suggestions (`Did you mean
-"routes"?`) on stderr, exit 1. Bad serve options print an ERROR and return 1.
+"routes"?`, or a `⇂` list) or, without any, ``Run `./app help` to see every
+command.`` (``Run `kamo list` ...`` when run by kamo, `KAMO_CLI=1`) on stderr,
+exit 2 (a usage error, as in the CLI). Bad serve options print an ERROR and
+return 1.
 
 ## KamoTerminal
 

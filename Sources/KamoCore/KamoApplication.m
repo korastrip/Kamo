@@ -539,10 +539,11 @@ static BOOL KamoWantsHelp(NSArray<NSString *> *arguments) {
         [message appendString:@" Did you mean one of these?\n"];
         for (NSString *suggestion in suggestions) [message appendFormat:@"\n%@ %@", self.terminal.unicode ? @"⇂" : @"-", suggestion];
     } else {
-        [message appendFormat:@" Run `%@ help` to see every command.", program];
+        [message appendFormat:@" Run `%@` to see every command.",
+                              underKamo ? @"kamo list" : [invocation stringByAppendingString:@" help"]];
     }
     [self.terminal error:message];
-    return 1;
+    return 2;
 }
 
 static NSString *KamoCommandNamespace(NSString *name) {
