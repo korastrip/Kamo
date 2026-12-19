@@ -15,9 +15,10 @@ void KamoRegisterRoutes(KamoRouter *router) {
     // Accounts. "guest" sends logged-in users back to /.
     [[router group:^{
         [[router get:@"/register" action:@"AuthController#registerForm"] as:@"register"];
-        [[router post:@"/register" action:@"AuthController#createAccount"] as:@"register.store"];
+        [[[router post:@"/register" action:@"AuthController#createAccount"] as:@"register.store"]
+            middleware:@[@"throttle.auth"]];
         [[router get:@"/login" action:@"AuthController#loginForm"] as:@"login"];
-        [[router post:@"/login" action:@"AuthController#login"] as:@"login.store"];
+        [[[router post:@"/login" action:@"AuthController#login"] as:@"login.store"] middleware:@[@"throttle.auth"]];
     }] middleware:@[@"guest"]];
     [[[router post:@"/logout" action:@"AuthController#logout"] as:@"logout"] middleware:@[@"auth"]];
 
@@ -27,11 +28,12 @@ void KamoRegisterRoutes(KamoRouter *router) {
         only:@[@"create", @"store", @"edit", @"update", @"destroy"]]
         middleware:@[@"auth"]];
 
-    // JSON / plist API. Routes are named api.posts.index...
-    [[[router group:^{
+    // JSON / plist API. Routes are named api.posts.index...; all are rate limited.
+    [[[[router group:^{
         [[router get:@"/posts" action:@"ApiPostsController#index"] as:@"posts.index"];
         [[[router get:@"/posts/:id" action:@"ApiPostsController#show"] as:@"posts.show"] where:@"id" matches:@"[0-9]+"];
         [[[router post:@"/posts" action:@"ApiPostsController#store"] as:@"posts.store"] middleware:@[@"api.auth"]];
-        [[router post:@"/tokens" action:@"ApiTokensController#store"] as:@"tokens.store"];
-    }] prefix:@"/api"] as:@"api"];
+        [[[router post:@"/tokens" action:@"ApiTokensController#store"] as:@"tokens.store"]
+            middleware:@[@"throttle.auth"]];
+    }] prefix:@"/api"] as:@"api"] middleware:@[@"throttle"]];
 }

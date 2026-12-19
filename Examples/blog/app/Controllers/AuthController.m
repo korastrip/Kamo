@@ -1,4 +1,5 @@
 #import "AuthController.h"
+#import "app/Middleware/Limiters.h"
 #import "app/Models/User.h"
 #import "app/Validators/LoginValidator.h"
 #import "app/Validators/RegisterValidator.h"
@@ -31,12 +32,24 @@
 /// POST /login
 - (id)login:(KamoContext *)ctx {
     NSDictionary *data = [ctx validate:[LoginValidator schema]];
-    if (![ctx.auth attemptWithUID:data[@"email"] password:data[@"password"]]) {
-        [ctx.session flash:@"error" value:@"Wrong email or password."];
+    NSString *key = LoginLimiterKey(ctx, data[@"email"]);
+    KamoThrottleException *tooMany = nil;
+    id user = [LoginLimiter() penalize:key exception:&tooMany block:^id {
+        return [ctx.auth attemptWithUID:data[@"email"] password:data[@"password"]];
+    }];
+    if (!user) {
+        NSString *message = @"Wrong email or password.";
+        if (tooMany) {
+            NSUInteger minutes = (tooMany.response.availableIn + 59) / 60;
+            message = [NSString stringWithFormat:@"Too many failed attempts. Try again in %lu minute%@.",
+                       (unsigned long)minutes, minutes == 1 ? @"" : @"s"];
+        }
+        [ctx.session flash:@"error" value:message];
         [ctx.session flashOnly:@[@"email"]];
         [ctx redirectToRoute:@"login" params:nil];
         return nil;
     }
+    [LoginLimiter() deleteKey:key];
     // Back to the page that asked for a login, if any.
     [ctx.response redirect:[ctx.auth pullIntendedURL:@"/"]];
     return nil;

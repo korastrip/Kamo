@@ -12,6 +12,7 @@ posts, server-rendered pages and a JSON/plist API:
 | Templates: layout, partials, components | `resources/views/` |
 | A page written in Objective-C with KamoHTML and Tailwind, with a `KamoVariants` component (authors and their post counts) | `app/Views/AboutPage.m`, `app/Views/StatCard.m` |
 | JSON or plist API, bearer tokens | `app/Controllers/Api*.m` |
+| Rate limits: API throttle, login brute-force lockout | `start/kernel.m`, `app/Middleware/Limiters.m`, `AuthController.m` |
 | Seeder | `database/seeders/DemoSeeder.m` |
 
 ## Running it
@@ -83,6 +84,18 @@ docker run --rm -it -p 3333:3333 -v "$PWD":/src -w /src/Examples/blog kamo-toolc
 
 Pages that need an account redirect to `/login`, then back to where you were.
 Forms carry a CSRF token: a POST without one gets a 403.
+
+## Rate limits
+
+| What | Limit | Where |
+|---|---|---|
+| `/api/*` | 60 requests a minute per token owner, else per IP (`throttle`) | `start/kernel.m` |
+| `POST /login`, `POST /register`, `POST /api/tokens` | 10 a minute per IP, then 5 minutes off (`throttle.auth`) | `start/kernel.m` |
+| Failed logins (form and `/api/tokens`) | 5 a minute per IP and email, then 20 minutes off; a success clears the count | `app/Middleware/Limiters.m` |
+
+Past a limit the API answers 429 with `Retry-After`; the login form shows
+"Too many failed attempts. Try again in N minutes." Every response under a
+throttle carries `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
 
 ## The API
 
