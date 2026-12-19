@@ -241,6 +241,9 @@ User *author = [[post author] first];
 // Eager loading (one extra query per relation, no N+1)
 NSArray<User *> *users = [[[User query] preload:@"posts"] all];
 NSArray<Post *> *p = [users[0] preloaded:@"posts"];   // NSArray, or model/nil for hasOne/belongsTo
+[[User query] preload:@"posts" query:^(KamoQuery *q) {  // constrain the related query;
+    [[q orderByDesc:@"created_at"] limit:3];            // limit/offset apply per parent: 3 posts per user
+}];
 [post load:@"author"];                                 // lazy-load onto one instance
 ```
 
