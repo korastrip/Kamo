@@ -133,7 +133,7 @@ Generated files:
 CMakeLists.txt  main.m  README.md  Dockerfile  Caddyfile
 .env  .env.example  .gitignore  .dockerignore  .clangd
 start/routes.m                     GET / (HomeController#index, "home"), GET /html ("html"), GET /health
-start/kernel.m                     logger, static files, method spoofing, shield, session, CSRF, auth + named "auth"/"guest"
+start/kernel.m                     logger, shield, static files, method spoofing, session, CSRF, auth + named "auth"/"guest"
 app/Controllers/HomeController.{h,m}
 app/Models/User.{h,m}              KamoModel + KamoAuthenticatable, hashes `password` in -beforeSave
 app/Views/WelcomePage.{h,m}        KamoHTML document (Tailwind CDN in dev, /css/tailwind.css in production)

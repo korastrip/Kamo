@@ -4,9 +4,9 @@
 void KamoRegisterMiddleware(KamoApplication *app) {
     // Global middleware, run in this order for every request.
     [app use:[KamoRequestLoggerMiddleware new]];
+    [app use:[KamoShieldMiddleware middleware]];                         // security headers, static files included
     [app use:[KamoStaticFilesMiddleware middlewareForApplication:app]];  // public/
     [app use:[KamoMethodSpoofingMiddleware new]];                        // <input name="_method" value="DELETE">
-    [app use:[KamoShieldMiddleware middleware]];                         // security headers
     [app use:[KamoSessionMiddleware middleware]];                        // ctx.session (SESSION_DRIVER)
     [app use:[KamoCSRFMiddleware middleware]];                           // forms need {{ csrfField }}
 

@@ -10,6 +10,23 @@ static NSString *RepositoryRoot(void) {
     return [root hasSuffix:@"/"] ? [root substringToIndex:root.length - 1] : root;
 }
 
+KAMO_TEST(NewProjectKernelSendsSecurityHeadersWithStaticFiles) {
+    // The static files middleware answers without calling next(): Shield
+    // must come before it, or files in public/ get no security headers.
+    KamoCLINewOptions *options = [KamoCLINewOptions new];
+    options.name = @"blog";
+    options.appKey = @"base64:test";
+    options.date = KamoCLITestDate();
+    NSString *kernel = nil;
+    for (KamoCLIFile *file in KamoCLINewProjectFiles(options)) {
+        if ([file.path isEqualToString:@"start/kernel.m"]) kernel = file.contents;
+    }
+    NSUInteger shield = [kernel rangeOfString:@"[KamoShieldMiddleware middleware]"].location;
+    NSUInteger statics = [kernel rangeOfString:@"[KamoStaticFilesMiddleware"].location;
+    KTAssertTrue(shield != NSNotFound && statics != NSNotFound);
+    KTAssertTrue(shield < statics);
+}
+
 KAMO_TEST(NewProjectFilesFollowTheLayout) {
     KamoCLINewOptions *options = [KamoCLINewOptions new];
     options.name = @"my-blog";
