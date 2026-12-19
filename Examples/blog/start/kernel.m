@@ -22,7 +22,9 @@ void KamoRegisterMiddleware(KamoApplication *app) {
     [app use:[KamoSessionMiddleware middleware]];                        // ctx.session, flash messages
 
     // Forms must send {{ csrfField }}. The JSON API has no forms: it is
-    // exempt (bearer requests always are).
+    // exempt (bearer requests always are). That is only safe because no /api
+    // route trusts the session cookie: writes need a bearer token ("api.auth"
+    // below), so a cross-site form cannot post with the visitor's cookie.
     KamoCSRFMiddleware *csrf = [KamoCSRFMiddleware middleware];
     csrf.exceptPaths = @[@"/api/*"];
     [app use:csrf];
@@ -31,5 +33,8 @@ void KamoRegisterMiddleware(KamoApplication *app) {
 
     // Named middleware, for routes and groups.
     [app registerMiddleware:[KamoRequireAuthMiddleware middleware] named:@"auth"];
+    KamoRequireAuthMiddleware *apiAuth = [KamoRequireAuthMiddleware middleware];
+    apiAuth.guards = @[KamoAuthGuardToken];   // bearer token only, never the session cookie
+    [app registerMiddleware:apiAuth named:@"api.auth"];
     [app registerMiddleware:[KamoGuestMiddleware middleware] named:@"guest"];
 }

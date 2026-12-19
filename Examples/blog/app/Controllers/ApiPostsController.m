@@ -20,7 +20,8 @@
 }
 
 /// POST /api/posts with `Authorization: Bearer <token>` (route middleware
-/// "auth"). Invalid input answers 422 with the errors.
+/// "api.auth": the session cookie is not accepted, since /api skips CSRF).
+/// Invalid input answers 422 with the errors.
 - (id)store:(KamoContext *)ctx {
     NSDictionary *data = [ctx validate:[PostValidator schema]];
     Post *post = [[Post alloc] initWithAttributes:data];

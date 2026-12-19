@@ -108,7 +108,11 @@ curl -H 'Authorization: Bearer kamo_...' -H 'Content-Type: application/json' \
 
 Requests with a bearer token skip the CSRF check. The other `/api` routes are
 exempt as well (`exceptPaths` in `start/kernel.m`), since API clients have no
-form to carry a token.
+form to carry a token. That is safe because no `/api` route accepts the
+session cookie: `POST /api/posts` uses the `api.auth` middleware, which only
+takes a bearer token, so a cross-site form posting there with a logged-in
+visitor's cookie is turned away (401 for JSON clients, a redirect to /login
+otherwise).
 
 ## Tailwind
 

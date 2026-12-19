@@ -31,7 +31,7 @@ void KamoRegisterRoutes(KamoRouter *router) {
     [[[router group:^{
         [[router get:@"/posts" action:@"ApiPostsController#index"] as:@"posts.index"];
         [[[router get:@"/posts/:id" action:@"ApiPostsController#show"] as:@"posts.show"] where:@"id" matches:@"[0-9]+"];
-        [[[router post:@"/posts" action:@"ApiPostsController#store"] as:@"posts.store"] middleware:@[@"auth"]];
+        [[[router post:@"/posts" action:@"ApiPostsController#store"] as:@"posts.store"] middleware:@[@"api.auth"]];
         [[router post:@"/tokens" action:@"ApiTokensController#store"] as:@"tokens.store"];
     }] prefix:@"/api"] as:@"api"];
 }
