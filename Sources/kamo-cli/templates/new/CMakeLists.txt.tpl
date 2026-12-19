@@ -31,7 +31,7 @@ else()
     message(STATUS "Kamo: fetching https://github.com/korastrip/Kamo (${KAMO_GIT_REF})")
     set(KAMO_BUILD_TESTS OFF)
     set(KAMO_BUILD_CLI OFF)
-      include(FetchContent)
+    include(FetchContent)
     FetchContent_Declare(kamo
       GIT_REPOSITORY https://github.com/korastrip/Kamo.git
       GIT_TAG        ${KAMO_GIT_REF}
@@ -51,3 +51,18 @@ file(GLOB_RECURSE app_sources CONFIGURE_DEPENDS
 add_executable(${PROJECT_NAME} main.m ${app_sources})
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(${PROJECT_NAME} PRIVATE Kamo::Kamo)
+
+# Editors using clangd (Zed, VS Code...) look for compile_commands.json at the
+# project root: point it at the debug build's (build/debug, as `kamo serve`
+# uses) when that build sits inside the project. A relative link, refreshed at
+# each configure; a real file there is left alone, and a link that cannot be
+# made does not fail the build.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+  file(RELATIVE_PATH compile_commands "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/compile_commands.json")
+  set(compile_commands_link "${CMAKE_CURRENT_SOURCE_DIR}/compile_commands.json")
+  if(NOT compile_commands MATCHES "^(\\.\\./|compile_commands\\.json$)"
+     AND (IS_SYMLINK "${compile_commands_link}" OR NOT EXISTS "${compile_commands_link}"))
+    file(REMOVE "${compile_commands_link}")
+    file(CREATE_LINK "${compile_commands}" "${compile_commands_link}" RESULT compile_commands_result SYMBOLIC)
+  endif()
+endif()

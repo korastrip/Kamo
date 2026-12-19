@@ -24,8 +24,19 @@ KAMO_TEST(NewProjectFilesFollowTheLayout) {
                                  @"database/migrations/Migration_20261218120000_CreateUsers.m",
                                  @"resources/views/home.kamo", @"resources/views/layouts/main.kamo",
                                  @"public/favicon.svg", @"public/robots.txt", @".env", @".env.example",
-                                 @".gitignore", @".dockerignore", @"Dockerfile", @"Caddyfile", @"README.md"]) {
+                                 @".gitignore", @".dockerignore", @".clangd", @"Dockerfile", @"Caddyfile", @"README.md"]) {
         if (![paths containsObject:expected]) KTFail(@"missing %@", expected);
+    }
+    // Editors (clangd) find the debug build's compile_commands.json.
+    for (KamoCLIFile *file in files) {
+        if ([file.path isEqualToString:@".clangd"]) {
+            KTAssertEqualObjects(file.contents, @"CompileFlags:\n  CompilationDatabase: build/debug\n");
+        } else if ([file.path isEqualToString:@".gitignore"]) {
+            KTAssertContains(file.contents, @"\ncompile_commands.json\n");
+        } else if ([file.path isEqualToString:@"CMakeLists.txt"]) {
+            KTAssertContains(file.contents, @"set(CMAKE_EXPORT_COMPILE_COMMANDS ON)");
+            KTAssertContains(file.contents, @"file(CREATE_LINK \"${compile_commands}\" \"${compile_commands_link}\" RESULT");
+        }
     }
     for (KamoCLIFile *file in files) {
         if ([file.contents rangeOfString:@"%{"].location != NSNotFound) KTFail(@"%@ has a leftover placeholder", file.path);

@@ -117,11 +117,21 @@ Every `.m` under `main.m`, `start/`, `app/` and `database/` is compiled into
 one executable linked with `Kamo::Kamo`, with the project root on the include
 path (`#import "app/Models/User.h"`).
 
+Editor support (clangd: Zed, VS Code...): the build exports
+`compile_commands.json` (`CMAKE_EXPORT_COMPILE_COMMANDS`), and a Debug
+configure whose build directory is inside the project (`build/debug`, what
+`kamo serve`/`build` use) makes `<root>/compile_commands.json` a relative
+symlink to it, refreshed at each configure, on macOS and Linux. A regular file
+with that name is left alone; failing to create the link never fails the
+build. `.gitignore` ignores the link, and `.clangd` (`CompileFlags:
+CompilationDatabase: build/debug`) points clangd at the build even without it.
+So editors see Kamo's headers and flags once the app has been built once.
+
 Generated files:
 
 ```
 CMakeLists.txt  main.m  README.md  Dockerfile  Caddyfile
-.env  .env.example  .gitignore  .dockerignore
+.env  .env.example  .gitignore  .dockerignore  .clangd
 start/routes.m                     GET / (HomeController#index, "home"), GET /html ("html"), GET /health
 start/kernel.m                     logger, static files, method spoofing, shield, session, CSRF, auth + named "auth"/"guest"
 app/Controllers/HomeController.{h,m}
