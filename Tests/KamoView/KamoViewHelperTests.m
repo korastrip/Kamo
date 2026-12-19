@@ -144,3 +144,15 @@ KAMO_TEST(RouteHelper) {
     error = KVRenderError(engine, @"\n{{ route('nope') }}", nil);
     KTAssertContains(error.localizedDescription, @"<inline>:2: helper 'route' failed");
 }
+
+KAMO_TEST(RangeAndTruncateRejectBadArguments) {
+    KamoViewEngine *engine = Engine();
+    for (NSString *source in @[@"{{ range(-1e300, 1e300) }}", @"{{ range(-9223372036854775807, 9223372036854775807) }}",
+                               @"{{ range(0, 1e19) }}", @"{{ range(x, 1) }}"]) {
+        NSError *error = KVRenderError(engine, source, @{@"x": @(NAN)});
+        KTAssertNotNil(error);
+    }
+    KTAssertEqualObjects(KVRender(engine, @"{{ join(range(-2, 2), ',') }}", nil), @"-2,-1,0,1,2");
+    NSError *error = KVRenderError(engine, @"{{ truncate('Hello') }}", nil);
+    KTAssertContains(error.localizedDescription, @"length");
+}

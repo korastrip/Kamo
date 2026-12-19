@@ -204,3 +204,10 @@ KAMO_TEST(UnknownHelperIsRenderError) {
     KTAssertEqual(error.code, KamoViewErrorRender);
     KTAssertContains(error.localizedDescription, @"<inline>:2: unknown helper 'nope'");
 }
+
+KAMO_TEST(NumericPathSegmentsAreIndices) {
+    NSDictionary *data = @{@"m": @[@[@"a", @"b"], @[@"c", @"d"]]};
+    KTAssertEqualObjects(Eval(@"m.0.1", data), @"b");
+    KTAssertEqualObjects(Eval(@"m.1.0", data), @"c");
+    KTAssertEqualObjects(Eval(@"0.5 + 1", data), @"1.5");
+}

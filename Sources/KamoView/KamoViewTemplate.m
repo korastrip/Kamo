@@ -659,6 +659,14 @@ static BOOL KVTemplateWordChar(unichar c) {
             while (nameEnd < _n && KVTemplateWordChar(_buf[nameEnd])) nameEnd++;
             NSString *name = nameEnd > nameStart ? [self substringFrom:nameStart to:nameEnd] : nil;
             NSNumber *takesArguments = name ? KVKnownTags()[name] : nil;
+            // Glued to a word and followed by ".x" or "-x", it is an email
+            // address or a domain ("bob@else.org"), not a tag. Glued tags
+            // stay tags otherwise: @section('title')Posts@end.
+            if (takesArguments && i > 0 && KVTemplateWordChar(_buf[i - 1]) && nameEnd + 1 < _n
+                && (_buf[nameEnd] == '.' || _buf[nameEnd] == '-') && KVTemplateWordChar(_buf[nameEnd + 1])) {
+                i = nameEnd;
+                continue;
+            }
             if (takesArguments && (nameEnd >= _n || !KVTemplateWordChar(_buf[nameEnd]))) {
                 NSUInteger k = nameEnd;
                 while (k < _n && (_buf[k] == ' ' || _buf[k] == '\t')) k++;

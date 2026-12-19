@@ -72,7 +72,8 @@ span several lines. `@end` closes any block; `@endif`, `@endeach`,
 `@endunless`, `@endsection`, `@endcomponent`, `@endslot`, `@enderror` are
 accepted aliases. Tags work anywhere, including right after text
 (`@if(x)yes@else no@end`). `@word` that is not a tag (`@media`, `@import`,
-`me@example.com`) is plain text, and so is a tag that needs arguments but has
+`me@example.com`, and a tag name glued to a word and followed by `.x` or
+`-x`, as in `bob@else.org`) is plain text, and so is a tag that needs arguments but has
 no `(` after it (`@section of the page`). Write `@@if` to print `@if`.
 
 ### Whitespace

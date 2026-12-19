@@ -147,3 +147,11 @@ KAMO_TEST(ErrorTagAndFlashMessageTag) {
     KTAssertEqualObjects(KVRender(Engine(), @"@error('email'){{ $message }}@end",
                                   (@{@"errors": @{@"email": @"Invalid"}})), @"Invalid");
 }
+
+KAMO_TEST(EmailAddressesAreNotTags) {
+    KTAssertEqualObjects(KVRender(Engine(), @"mail bob@else.org or ann@end-user.net", nil),
+                         @"mail bob@else.org or ann@end-user.net");
+    KTAssertEqualObjects(KVRender(Engine(), @"@if(1)a@else.b@end", nil), @"a@else.b");
+    KTAssertEqualObjects(KVRender(Engine(), @"@if(x)on@else off@end", nil), @" off");
+    KTAssertEqualObjects(KVRender(Engine(), @"@@else and @{{ x }}", nil), @"@else and {{ x }}");
+}

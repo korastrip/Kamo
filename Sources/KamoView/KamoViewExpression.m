@@ -346,13 +346,16 @@ static BOOL KVCompare(id a, id b, NSComparisonResult *result) {
             if ((c >= '0' && c <= '9') || leadingDotNumber) {
                 NSUInteger start = i;
                 BOOL isFloat = NO;
+                // After "." or "?." it is an index: "m.0.1" is m[0][1], not m[0.1].
+                BOOL index = previous.type == KVTokenPunct
+                    && ([previous.value isEqual:@"."] || [previous.value isEqual:@"?."]);
                 while (i < n && s[i] >= '0' && s[i] <= '9') i++;
-                if (i + 1 < n && s[i] == '.' && s[i + 1] >= '0' && s[i + 1] <= '9') {
+                if (!index && i + 1 < n && s[i] == '.' && s[i + 1] >= '0' && s[i + 1] <= '9') {
                     isFloat = YES;
                     i++;
                     while (i < n && s[i] >= '0' && s[i] <= '9') i++;
                 }
-                if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+                if (!index && i < n && (s[i] == 'e' || s[i] == 'E')) {
                     NSUInteger save = i++;
                     if (i < n && (s[i] == '+' || s[i] == '-')) i++;
                     if (i < n && s[i] >= '0' && s[i] <= '9') {

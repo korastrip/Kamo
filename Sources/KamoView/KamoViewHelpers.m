@@ -3,6 +3,22 @@
 #include <math.h>
 #include <time.h>
 
+// The integer value of a range() bound; NO when it does not fit a long long
+// (or is NaN), so no conversion is undefined.
+static BOOL KVRangeBound(NSNumber *number, long long *value) {
+    const char *type = number.objCType;
+    char t = type ? type[0] : 'q';
+    if (t == 'f' || t == 'd') {
+        double d = number.doubleValue;
+        if (!(d > -9223372036854775808.0 && d < 9223372036854775808.0)) return NO;
+        *value = (long long)d;
+        return YES;
+    }
+    if ((t == 'Q' || t == 'L' || t == 'I') && number.unsignedLongLongValue > (unsigned long long)LLONG_MAX) return NO;
+    *value = number.longLongValue;
+    return YES;
+}
+
 static id KVArg(NSArray *arguments, NSUInteger index) {
     return index < arguments.count ? KVUnwrap(arguments[index]) : nil;
 }
@@ -165,7 +181,7 @@ void KVRegisterBuiltinHelpers(KamoViewEngine *engine) {
     }];
     [engine registerHelper:@"truncate" block:^id(NSArray *args, KamoViewHelperContext *ctx) {
         NSString *s = KVArgString(args, 0, ctx);
-        NSNumber *limit = KVToNumber(KVArg(args, 1));
+        NSNumber *limit = args.count > 1 ? KVToNumber(KVArg(args, 1)) : nil;
         if (!limit || limit.doubleValue < 0) KVHelperFail(@"truncate(text, length): length must be a positive number");
         NSUInteger n = limit.unsignedIntegerValue;
         if (s.length <= n) return s;
@@ -245,9 +261,12 @@ void KVRegisterBuiltinHelpers(KamoViewEngine *engine) {
     [engine registerHelper:@"range" block:^id(NSArray *args, KamoViewHelperContext *ctx) {
         NSNumber *start = KVToNumber(KVArg(args, 0)), *end = KVToNumber(KVArg(args, 1));
         if (!start || !end || args.count < 2) KVHelperFail(@"range(start, end) expects two numbers");
-        long long from = start.longLongValue, to = end.longLongValue;
+        long long from = 0, to = 0, diff = 0;
+        if (!KVRangeBound(start, &from) || !KVRangeBound(end, &to) || __builtin_sub_overflow(to, from, &diff)
+            || diff >= 100000 || diff <= -100000) {
+            KVHelperFail(@"range(start, end) is limited to 100000 items");
+        }
         long long step = from <= to ? 1 : -1;
-        if (llabs(to - from) >= 100000) KVHelperFail(@"range(start, end) is limited to 100000 items");
         NSMutableArray *list = [NSMutableArray array];
         for (long long i = from;; i += step) {
             [list addObject:@(i)];
