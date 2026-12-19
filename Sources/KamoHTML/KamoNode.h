@@ -19,7 +19,10 @@ typedef NS_ENUM(NSInteger, KamoNodeKind) {
 /// nodes for you.
 ///
 /// Rendering escapes every text node and every attribute value. Raw nodes are
-/// the only way to emit unescaped markup.
+/// the only way to emit unescaped markup. The exception is the text of a
+/// <script> or <style> element, where browsers do not decode entities: it is
+/// written as is, except "</script" / "</style" (any case), which become
+/// "<\/script" / "<\/style", and "<!--" in a script, which becomes "<\!--".
 ///
 /// Threading: a node is mutable while it is being built, by one thread. Once
 /// built it is only read, so a finished tree (a cached layout, a shared icon)

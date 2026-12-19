@@ -17,7 +17,9 @@ NS_ASSUME_NONNULL_BEGIN
 //     Div(^{ ... })                                      <div>...</div>
 //     Hr()                                               <hr>
 //
-// Classes and text may be nil. Text and attribute values are always escaped.
+// Classes and text may be nil. Text and attribute values are always escaped,
+// except the text of Script and StyleTag, which is written as is (only
+// "</script", "</style" and "<!--" are neutralized, see KamoNode.h).
 // Attributes from a dictionary are written in sorted key order, after class.
 // When an argument is typed `id` (e.g. a value read from a dictionary), cast
 // it to NSString * so the compiler can pick the overload.

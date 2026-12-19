@@ -79,6 +79,21 @@ KAMO_HTML_OVERLOADABLE void Attr(NSString *name, NSString *_Nullable value);
 KAMO_HTML_OVERLOADABLE void Attr(NSString *name, BOOL present);
 /// Boolean attribute, present.
 KAMO_HTML_OVERLOADABLE void Attr(NSString *name);
+/// Numbers: name="3". Attr(@"rows", 3), Attr(@"max", items.count), Attr(@"step", 0.5).
+KAMO_HTML_OVERLOADABLE void Attr(NSString *name, NSInteger value);
+KAMO_HTML_OVERLOADABLE void Attr(NSString *name, NSUInteger value);
+KAMO_HTML_OVERLOADABLE void Attr(NSString *name, double value);
+/// An int constant (Attr(@"rows", 3)) is a number. Any other int is a
+/// condition, as C gives comparisons and `!` the type int:
+/// Attr(@"checked", a == b) is a boolean attribute. Cast an int variable that
+/// holds a number to NSInteger.
+static inline KAMO_HTML_OVERLOADABLE void Attr(NSString *name, int value)
+    __attribute__((enable_if(value == value, "an int constant is a number"))) {
+    Attr(name, (NSInteger)value);
+}
+static inline KAMO_HTML_OVERLOADABLE void Attr(NSString *name, int condition) {
+    Attr(name, (BOOL)(condition != 0));
+}
 /// Same rules as -[KamoNode setAttributes:].
 void Attrs(NSDictionary<NSString *, id> *attributes);
 /// Appends classes to the current element (whitespace normalized, no duplicates).

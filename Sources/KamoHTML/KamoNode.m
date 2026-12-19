@@ -40,6 +40,36 @@ static BOOL KamoIsBooleanNumber(id value) {
     return type && type[1] == '\0' && (type[0] == 'c' || type[0] == 'C' || type[0] == 'B');
 }
 
+// <script> and <style> hold raw text: the browser does not decode entities
+// there, so escaping would break `a && b` or `a > b`. Their text is written
+// as is, except what would end the element early: "</script" (any case)
+// becomes "<\/script", which means the same in JavaScript strings and CSS,
+// and "<!--" in a script becomes "<\!--".
+static NSString *KamoRawTextElementName(NSString *tagName) {
+    if ([tagName caseInsensitiveCompare:@"script"] == NSOrderedSame) return @"script";
+    if ([tagName caseInsensitiveCompare:@"style"] == NSOrderedSame) return @"style";
+    return nil;
+}
+
+static NSString *KamoRawTextContent(NSString *text, NSString *element) {
+    if ([text rangeOfString:@"<"].location == NSNotFound) return text;
+    NSMutableString *result = [text mutableCopy];
+    NSString *closing = [@"</" stringByAppendingString:element];
+    NSUInteger location = 0;
+    while (location < result.length) {
+        NSRange found = [result rangeOfString:closing options:NSCaseInsensitiveSearch
+                                        range:NSMakeRange(location, result.length - location)];
+        if (found.location == NSNotFound) break;
+        [result insertString:@"\\" atIndex:found.location + 1];
+        location = found.location + found.length + 1;
+    }
+    if ([element isEqualToString:@"script"]) {
+        [result replaceOccurrencesOfString:@"<!--" withString:@"<\\!--" options:0
+                                     range:NSMakeRange(0, result.length)];
+    }
+    return result;
+}
+
 NSString *KamoHTMLEscape(NSString *string) {
     if (string.length == 0) return @"";
     NSString *escaped = KamoEscapeHTMLText(string);
@@ -275,7 +305,14 @@ static NSString *KamoMergeASCIIClassLists(NSString *existing, NSString *classes,
         case KamoNodeKindElement:
             [self appendOpenTagTo:out];
             if (_voidElement) break;
-            for (KamoNode *child in _children) [child renderHTMLInto:out];
+            NSString *rawTextElement = KamoRawTextElementName(_tagName);
+            for (KamoNode *child in _children) {
+                if (rawTextElement && child->_kind == KamoNodeKindText) {
+                    [out appendString:KamoRawTextContent(child->_text, rawTextElement)];
+                } else {
+                    [child renderHTMLInto:out];
+                }
+            }
             [out appendString:@"</"];
             [out appendString:_tagName];
             [out appendString:@">"];

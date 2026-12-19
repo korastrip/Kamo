@@ -99,12 +99,18 @@ Input(@"rounded border px-3 py-2", @{@"type": @"email", @"name": @"email", @"req
 Button(@"btn", ^{
     Attr(@"type", @"submit");
     Attr(@"disabled", form.isSubmitting);     // boolean attribute: present or absent
+    Attr(@"tabindex", 0);                     // numbers: tabindex="0"
     Data(@"post-id", post.identifier);        // data-post-id="..."
     Aria(@"label", @"Save post");             // aria-label="..."
     AddClass(form.isSubmitting ? @"opacity-50" : nil);
     Text(@"Save");
 });
 ```
+
+`Attr` takes an `NSString`, a `BOOL` (boolean attribute), or a number
+(`NSInteger`, `NSUInteger`, `double`, or an int constant such as `3`). An int
+that is not a constant is a condition (C types `a == b` and `!flag` as int),
+so cast an `int` variable holding a number to `NSInteger`.
 
 Dictionary values: `NSString`; `@YES`/`NSNull` for a boolean attribute; `@NO`
 removes it; other `NSNumber` use `stringValue`; `NSArray` is joined with
@@ -116,6 +122,13 @@ anything else raises.
 
 Text and every attribute value (including classes) are escaped (`& < > " '`).
 `Raw()` is the only way to emit markup as-is. `KamoHTMLEscape(str)` is public.
+
+Text inside `Script` and `StyleTag` is the exception: browsers do not decode
+entities there, so it is written as is (`a && b`, `a > b`, quotes). Only what
+would close the element early is changed: `</script` (any case) becomes
+`<\/script` (`</style` in a style, `<\/style`) and `<!--` in a script becomes
+`<\!--`, which mean the same inside JavaScript strings and CSS. Never put
+untrusted input in a script: pass data through a `data-` attribute instead.
 
 ## Components
 

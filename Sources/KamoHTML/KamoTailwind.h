@@ -8,10 +8,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// Joins class lists, clsx-style. Each argument may be:
 ///   NSString      "px-4 py-2" (whitespace is normalized)
 ///   nil / NSNull  skipped, so `active ? @"ring-2" : nil` works anywhere
-///   NSDictionary  class -> condition; NSNumber conditions use boolValue,
-///                 NSNull is false, any other object is true
-///   NSArray       flattened recursively
-/// Duplicates are removed (first occurrence wins). No terminator is needed.
+///   NSDictionary  class -> condition, keys taken in sorted order; NSNumber
+///                 conditions use boolValue, NSNull is false, any other
+///                 object is true
+///   NSArray       flattened recursively (same rules for its items)
+/// Any other object raises NSInvalidArgumentException. Duplicates are removed
+/// (first occurrence wins). No terminator is needed.
 ///
 ///     Button(Tw(@"rounded px-4 py-2",
 ///               primary ? @"bg-blue-600 text-white" : @"bg-gray-100",
@@ -45,32 +47,41 @@ NSString *KamoClassNamesFromArray(NSArray *items);
 /// group wins, like tailwind-merge, for Tailwind v4 class names.
 ///
 /// - Variants are respected: `hover:bg-red-500` only conflicts with other
-///   `hover:` background colors; `md:hover:` and `hover:md:` are the same.
-/// - Important (`!p-4` or `p-4!`), negative values (`-mt-2`), arbitrary
-///   values (`p-[3px]`, `bg-[#0af]`, `text-[14px]`), CSS variable shorthand
-///   (`bg-(--brand)`) and arbitrary properties (`[mask-type:alpha]`) are
-///   understood.
+///   `hover:` background colors; `md:hover:` and `hover:md:` are the same,
+///   and arbitrary variants (`[&>*]:p-2`) work too.
+/// - Important (`!p-4` or `p-4!`, a group of its own), negative values
+///   (`-mt-2`), arbitrary values (`p-[3px]`, `text-[14px]` is a size and
+///   `text-[#333]` a color), CSS variable shorthand (`bg-(--brand)`),
+///   arbitrary properties (`[mask-type:alpha]`), opacity modifiers
+///   (`bg-black/50`) and line-height modifiers (`text-lg/7`) are understood.
 /// - Side-specific utilities are refined, not removed: `p-4 px-2` keeps both
 ///   while `px-2 p-4` keeps only `p-4`.
 /// - Unknown classes are always kept, in place.
 ///
-/// Covered groups: display, position, visibility, float, clear, box sizing,
-/// isolation, overflow (+x/y), z-index, inset/top/right/bottom/left/start/end,
-/// padding and margin (all sides and axes), space-x/y, width, height, size,
-/// min/max width and height, flex direction/wrap, flex, grow, shrink, basis,
-/// order, grid columns/rows and spans/starts/ends, grid flow, auto cols/rows,
-/// gap (+x/y), justify content/items/self, align items/content/self, place
-/// content/items/self, font size, font weight, font family, font style,
-/// letter spacing, line height, text align, text color, text decoration line,
-/// text transform, text overflow, text wrap, whitespace, word break, vertical
-/// align, list style, background color/image/size/position/repeat/attachment/
-/// clip/origin, border width/color (all sides), border style, border radius
-/// (all corners and sides), outline width/style/color/offset, ring
-/// width/color/offset, shadow size and color, opacity, mix blend, cursor,
-/// pointer events, user select, resize, transition property, duration,
-/// easing, delay, animation, scale/rotate/translate, object fit/position,
-/// aspect ratio, columns, line clamp, fill, stroke width/color, blur.
-/// Anything else is left untouched (both classes are kept).
+/// Covered groups: display, position, visibility, isolation, box sizing,
+/// float, clear, overflow (+x/y), z-index, inset and top/right/bottom/left/
+/// start/end, padding and margin (every side and axis), space-x/y (and their
+/// -reverse), width, height, size, min/max width and height, flex direction/
+/// wrap, flex, grow, shrink, basis, order, grid columns/rows, col/row spans and
+/// start/end, grid flow, auto cols/rows, gap (+x/y), justify content/items/
+/// self, align items/content/self, place content/items/self, font size,
+/// weight and family, font style, font smoothing, letter spacing, line height,
+/// text align, color, decoration line/style/color/thickness, underline
+/// offset, text transform, text overflow, text wrap, indent, whitespace, word
+/// break, break before/after/inside, vertical align, list style type/
+/// position/image, background color/image/size/position/repeat/
+/// attachment/clip/origin/blend, border width and color (every side), border
+/// style, radius (every side and corner), outline width/style/color/offset,
+/// ring width/color/offset and ring-inset, shadow size and color, drop and
+/// inset shadow, opacity, mix blend, cursor, pointer events, select, resize,
+/// transition, duration, easing, delay, animation, will-change, scale,
+/// rotate, translate, skew, object fit/position, aspect ratio, columns, line
+/// clamp, table layout, box decoration, fill, stroke width/color, blur,
+/// backdrop blur, accent, caret, sr-only.
+///
+/// Not covered (both classes are kept): divide, gradient stops (`from-*`,
+/// `via-*`, `to-*`), filters other than blur, scroll margin/padding, touch,
+/// snap, border spacing, `truncate` vs text overflow, and custom utilities.
 @interface KamoTailwind : NSObject
 
 /// Merges one class string.

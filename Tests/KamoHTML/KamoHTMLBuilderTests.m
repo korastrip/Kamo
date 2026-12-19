@@ -179,6 +179,44 @@ KAMO_TEST(AttributeValueTypes) {
                          @"<div id=\"main\" role=\"region\"></div>");
 }
 
+KAMO_TEST(AttrNumbersAreValues) {
+    int a = 1, b = 1, rows = 4;
+    NSUInteger count = 12;
+    NSInteger offset = -2;
+    KamoNode *node = Textarea(^{
+        Attr(@"rows", 3);
+        Attr(@"cols", count);
+        Attr(@"data-offset", offset);
+        Attr(@"data-step", 0.5);
+        Attr(@"tabindex", 0);
+        Attr(@"data-rows", (NSInteger)rows);
+        Attr(@"required", a == b);
+        Attr(@"readonly", !a);
+        Attr(@"disabled", YES);
+    });
+    KTAssertEqualObjects(node.renderHTML,
+        @"<textarea rows=\"3\" cols=\"12\" data-offset=\"-2\" data-step=\"0.5\" tabindex=\"0\" "
+        @"data-rows=\"4\" required disabled></textarea>");
+}
+
+KAMO_TEST(ScriptAndStyleTextIsNotEscaped) {
+    NSString *js = @"if (a && b > 1) { say(\"it's ok\"); }";
+    KTAssertEqualObjects(Script(nil, js).renderHTML, ([NSString stringWithFormat:@"<script>%@</script>", js]));
+    KTAssertEqualObjects(StyleTag(nil, @"a > b { content: \"&\"; }").renderHTML,
+                         @"<style>a > b { content: \"&\"; }</style>");
+    // Only what would end the element early is changed.
+    KTAssertEqualObjects(Script(nil, @"s = '</script><b>' + '</SCRIPT>'; x = '<!--';").renderHTML,
+                         @"<script>s = '<\\/script><b>' + '<\\/SCRIPT>'; x = '<\\!--';</script>");
+    KTAssertEqualObjects(StyleTag(nil, @"p::after { content: '</style>'; }").renderHTML,
+                         @"<style>p::after { content: '<\\/style>'; }</style>");
+    KTAssertEqualObjects(Script(^{ Text(@"a < b"); Text(@" && c"); }).renderHTML, @"<script>a < b && c</script>");
+    KTAssertEqualObjects(Element(@"SCRIPT", nil, @"1 < 2").renderHTML, @"<SCRIPT>1 < 2</SCRIPT>");
+    // Text elsewhere is still escaped, and so are attribute values of a script.
+    KTAssertEqualObjects(Div(nil, @"a && b").renderHTML, @"<div>a &amp;&amp; b</div>");
+    KTAssertEqualObjects(Script(nil, @{@"data-x": @"a&b"}).renderHTML, @"<script data-x=\"a&amp;b\"></script>");
+    KTAssertContains(Div(^{ Script(nil, @"a && b"); }).renderPrettyHTML, @"<script>a && b</script>");
+}
+
 #pragma mark Fragments, components, documents
 
 KAMO_TEST(FragmentsAndDetachedBuilds) {

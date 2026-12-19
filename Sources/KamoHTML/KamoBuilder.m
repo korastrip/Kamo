@@ -116,6 +116,18 @@ KAMO_HTML_OVERLOADABLE void Attr(NSString *name) {
     [KamoRequireCurrent("Attr") setAttribute:name value:[NSNull null]];
 }
 
+KAMO_HTML_OVERLOADABLE void Attr(NSString *name, NSInteger value) {
+    [KamoRequireCurrent("Attr") setAttribute:name value:[NSString stringWithFormat:@"%ld", (long)value]];
+}
+
+KAMO_HTML_OVERLOADABLE void Attr(NSString *name, NSUInteger value) {
+    [KamoRequireCurrent("Attr") setAttribute:name value:[NSString stringWithFormat:@"%lu", (unsigned long)value]];
+}
+
+KAMO_HTML_OVERLOADABLE void Attr(NSString *name, double value) {
+    [KamoRequireCurrent("Attr") setAttribute:name value:[@(value) stringValue]];
+}
+
 void Attrs(NSDictionary<NSString *, id> *attributes) {
     [KamoRequireCurrent("Attrs") setAttributes:attributes];
 }
