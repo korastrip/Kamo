@@ -163,6 +163,14 @@ KAMO_TEST(TerminalSuggestions) {
     KTAssertEqualObjects(KamoTerminalSuggestions(@"migrate", names), (@[@"migration:run", @"migration:status"]));
     KTAssertEqualObjects(KamoTerminalSuggestions(@"make", names)[0], @"make:controller");
     KTAssertEqual(KamoTerminalSuggestions(@"zzz", names).count, 0);
+
+    // A namespace lists all of its commands, past the cap of 5.
+    NSArray *makes = @[@"make:component", @"make:controller", @"make:middleware", @"make:migration",
+                       @"make:model", @"make:seeder", @"make:validator", @"make:view"];
+    NSArray *all = [makes arrayByAddingObjectsFromArray:@[@"serve", @"migration:run"]];
+    KTAssertEqualObjects(KamoTerminalSuggestions(@"make", all), makes);
+    KTAssertEqualObjects(KamoTerminalSuggestions(@"make:", all), makes);
+    KTAssertEqual(KamoTerminalSuggestions(@"make:c", all).count, (NSUInteger)2);
 }
 
 KAMO_TEST(TerminalJSONIsSortedAndKeepsSlashes) {

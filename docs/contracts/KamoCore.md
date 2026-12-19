@@ -83,7 +83,7 @@ the same file). Output for commands, shared look with the CLI:
 | `beginTask:` / `task:run:` | Task row `  title ..... 12ms DONE` (FAIL, SKIPPED); spinner meanwhile when animated. `KamoTerminalTask`: `detail`, `update:`, `finish:`, `discard`. |
 | `text:placeholder:defaultValue:hint:validate:`, `select:options:defaultIndex:`, `confirm:defaultValue:hint:` | Prompts. Not interactive: return the default. Cancelled (Ctrl-C): nil / -1. |
 | `KamoKey +keysFromString:` | Decodes keys ("\r" Enter, "\033[B" Down, "\003" Cancel): set `keyReader` to script prompts in tests. |
-| `KamoTerminalSuggestions(name, candidates)` | Up to 5 close names ("did you mean"). |
+| `KamoTerminalSuggestions(name, candidates)` | Up to 5 close names ("did you mean"); for a namespace (`make`, `make:`), every command in it. |
 | `KamoTerminalVisibleLength`, `KamoTerminalStripStyles`, `KamoTerminalFormatDuration` | Helpers. |
 | `KamoTerminalJSON(object)` | Pretty JSON with sorted keys and unescaped slashes, identical on macOS and Linux (`routes --json`, `kamo about --json`). |
 

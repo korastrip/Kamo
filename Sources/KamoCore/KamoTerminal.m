@@ -88,6 +88,16 @@ NSArray<NSString *> *KamoTerminalSuggestions(NSString *name, NSArray<NSString *>
     NSString *needle = name.lowercaseString;
     if (!needle.length) return @[];
 
+    // A namespace ("make", "make:") stands for every command in it, uncapped.
+    NSString *bareNeedle = [needle hasSuffix:@":"] ? [needle substringToIndex:needle.length - 1] : needle;
+    if (bareNeedle.length && [bareNeedle rangeOfString:@":"].location == NSNotFound) {
+        NSMutableArray<NSString *> *members = [NSMutableArray array];
+        for (NSString *candidate in candidates) {
+            if ([Namespace(candidate.lowercaseString) isEqualToString:bareNeedle]) [members addObject:candidate];
+        }
+        if (members.count) return [members sortedArrayUsingSelector:@selector(compare:)];
+    }
+
     NSUInteger threshold = MAX((NSUInteger)2, (needle.length + 2) / 3);
     NSString *needleNamespace = Namespace(needle) ?: needle;
     NSUInteger namespaceThreshold = MAX((NSUInteger)1, (needleNamespace.length + 2) / 3);

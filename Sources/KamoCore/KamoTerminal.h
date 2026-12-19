@@ -195,7 +195,9 @@ NSString *KamoTerminalStripStyles(NSString *text);
 NSString *KamoTerminalFormatDuration(NSTimeInterval seconds);
 
 /// Candidates close to a mistyped `name`, best first (at most 5): small edit
-/// distance, a shared prefix, or `name` being a command namespace ("make").
+/// distance, a shared prefix, or a namespace close to `name` ("migrate").
+/// When `name` is a namespace ("make" or "make:"), every candidate in it,
+/// sorted, however many.
 NSArray<NSString *> *KamoTerminalSuggestions(NSString *name, NSArray<NSString *> *candidates);
 
 /// Pretty-printed JSON (2-space indent, then a newline) with sorted keys and

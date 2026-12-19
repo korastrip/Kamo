@@ -219,8 +219,8 @@ Unknown command names are resolved in this order:
 3. Inside an app, a name without a colon that no built-in command resembles:
    forwarded (the app reports it if it does not know it either).
 4. Otherwise: `ERROR  Command "serv" is not defined. Did you mean "serve"?`
-   (or a `⇂` list of up to 5 candidates: small edit distance, prefix, or the
-   commands of a namespace such as `make`), exit 2. On a terminal kamo asks
+   (or a `⇂` list: up to 5 close names by edit distance or prefix, or every
+   command of a namespace when the name is one, such as `make`), exit 2. On a terminal kamo asks
    instead: "Run "serve" instead?" (default no) for one candidate, a select
    for several, and runs the choice with the same arguments.
 
