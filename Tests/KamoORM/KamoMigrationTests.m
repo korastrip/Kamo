@@ -285,5 +285,14 @@ KAMO_TEST(CommandsRunAgainstTheAppDatabase) {
     KTAssertEqual(([app runWithArguments:@[@"app", @"migration:reset"]]), 0);
     KTAssertFalse([db tableExists:@"users"]);
 
+    // A failing statement is shown once, in the error line.
+    [errors setString:@""];
+    ORMFailingMigrationEnabled = YES;
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:run"]]), 1);
+    ORMFailingMigrationEnabled = NO;
+    KTAssertContains(errors, @"(SQL: THIS IS NOT SQL)");
+    KTAssertEqual([errors componentsSeparatedByString:@"THIS IS NOT SQL"].count, (NSUInteger)2);
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:reset"]]), 0);
+
     [KamoDatabase setDefaultDatabase:nil];
 }

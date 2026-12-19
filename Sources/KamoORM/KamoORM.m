@@ -11,7 +11,9 @@ static NSString *KamoErrorMessage(NSError *error) {
     NSString *message = error.localizedDescription ?: @"unknown error";
     NSError *underlying = error.userInfo[NSUnderlyingErrorKey];
     NSString *sql = underlying.userInfo[KamoDatabaseSQLKey] ?: error.userInfo[KamoDatabaseSQLKey];
-    return sql ? [NSString stringWithFormat:@"%@\nSQL: %@", message, sql] : message;
+    // Errors raised by the schema builder already end with "(SQL: ...)".
+    if (!sql || [message rangeOfString:sql].location != NSNotFound) return message;
+    return [NSString stringWithFormat:@"%@\nSQL: %@", message, sql];
 }
 
 @implementation KamoORM
