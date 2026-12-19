@@ -51,7 +51,8 @@ int main(int argc, const char *argv[]) {
 - **ORM**: Active Record models from `@property` declarations, a query builder,
   relationships with preloading, pagination, migrations, seeders.
 - **Security**: PBKDF2 password hashing, sessions (encrypted cookie, memory or
-  file), flash messages, session and bearer-token auth, CSRF, security headers.
+  file), flash messages, session and bearer-token auth, CSRF, security headers,
+  rate limiting (429 + Retry-After, brute-force protection for logins).
   Uses OpenSSL.
 - **Validation**: VineJS-style schemas (`KamoV.string.trim.email`). Failures
   answer 422 JSON or redirect back with errors and old input.
@@ -273,6 +274,39 @@ if (!user) KamoAbort(401, @"Invalid credentials");
 [ctx.auth logout];
 ```
 
+### Rate limiting
+
+Inspired by `@adonisjs/limiter`. A limiter allows N requests per window for
+each key (the client IP by default); past that the request ends with a 429,
+JSON or HTML like any error, with `Retry-After`, `X-RateLimit-Limit` and
+`X-RateLimit-Remaining` headers.
+
+```objc
+// start/kernel.m: a named throttle middleware, for routes and groups
+[app registerMiddleware:[KamoLimiter define:@"api" block:^KamoLimiter *(KamoContext *ctx) {
+    return [[KamoLimiter allowRequests:60] every:60];          // nil = no limit for this request
+}] named:@"throttle"];
+
+// start/routes.m
+[[[router group:^{ ... }] prefix:@"/api"] middleware:@[@"throttle"]];
+```
+
+For logins, count failures only, per IP and email, and lock out for a while:
+
+```objc
+KamoLimiter *logins = [[[[KamoLimiter allowRequests:5] every:60] blockFor:20 * 60] named:@"login"];  // keep it in a static
+NSString *key = [NSString stringWithFormat:@"%@_%@", ctx.request.ip, email];
+KamoThrottleException *tooMany = nil;
+id user = [logins penalize:key exception:&tooMany block:^id {
+    return [ctx.auth attemptWithUID:email password:password];   // nil counts as a failure
+}];
+if (tooMany) @throw tooMany;                                     // 429, Retry-After: seconds left
+if (user) [logins deleteKey:key];
+```
+
+Counters live in memory (bounded, thread-safe) behind the `KamoLimiterStore`
+protocol. See [docs/contracts/KamoSecurity.md](docs/contracts/KamoSecurity.md#rate-limiting-kamolimiterh).
+
 ## CLI
 
 | Command | |
@@ -313,6 +347,45 @@ of answering 500 to every request. Server limits come from the environment
 | `MAX_HEADER_SIZE` | `65536`; larger request line + headers get 431 | `app.maxHeaderSize` |
 | `KEEP_ALIVE_TIMEOUT` | `5` seconds an idle keep-alive connection stays open | `app.keepAliveTimeout` |
 | `READ_TIMEOUT` | `30` seconds to receive a started request, else 408 | `app.readTimeout` |
+
+### Production checklist
+
+- **`APP_KEY`**: generate one per deployment (`kamo key:generate`) and keep
+  it secret; it encrypts the cookie sessions and signs session ids and CSRF
+  tokens. Changing it logs everyone out.
+- **`KAMO_ENV=production`**: turns `app.debug` off (500 pages and JSON errors
+  without exception names, messages or stack traces, unless `APP_DEBUG` is
+  set), sets the `Secure` flag on the session cookie, and makes
+  `migration:rollback|reset|fresh` and `db:seed` ask for `--force`. Never set
+  `APP_DEBUG=true` in production.
+- **HTTPS behind a proxy**: let Caddy or nginx terminate TLS, and when the
+  proxy runs on the same host, listen on `HOST=127.0.0.1` only. `TRUSTED_PROXIES` (exact addresses, comma-separated,
+  default `127.0.0.1,::1`) lists the peers whose `X-Forwarded-For` is
+  believed for `ctx.request.ip`, which rate limits and logs use. Do not set it
+  to `*` unless only the proxy can reach the app.
+- **HSTS**: once HTTPS works, `shield.hstsMaxAge = 15552000;` on the
+  `KamoShieldMiddleware` (and register it before the static files
+  middleware). Consider a `contentSecurityPolicy`.
+- **Rate limiting**: throttle logins, sign-ups, token creation and the API
+  (see above); every password check costs a full PBKDF2 hash
+  (`HASH_ITERATIONS`, 600000), so an unthrottled login form is also a way to
+  burn CPU.
+- **CORS**: with `allowCredentials`, give `KamoCORSMiddleware` the exact
+  origins; with `*` it echoes whatever origin asks.
+- **Sessions**: the default cookie driver keeps no server state, so a copied
+  cookie stays valid until it expires even after logout; use
+  `SESSION_DRIVER=file` when logouts must be final. Keep `SESSION_MAX_AGE`
+  short enough for your users.
+- **SQLite**: the database runs in WAL mode, so it lives in three files
+  (`app.sqlite3`, `-wal`, `-shm`). Put `DB_PATH` on persistent storage outside
+  `public/`, and back it up with `sqlite3 database/app.sqlite3 ".backup
+  backup.sqlite3"` (safe while the app runs), not by copying the file.
+- **Limits**: review `MAX_BODY_SIZE` (uploads), `MAX_HEADER_SIZE`,
+  `KEEP_ALIVE_TIMEOUT` and `READ_TIMEOUT`, and set matching limits on the
+  proxy.
+- **Logs**: `KamoRequestLoggerMiddleware` writes method, path (without the
+  query string, control characters escaped), status and time at
+  `LOG_LEVEL=info`; nothing from headers or bodies.
 
 ## Documentation
 

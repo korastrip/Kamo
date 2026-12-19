@@ -16,7 +16,7 @@ module has an umbrella header `<Module>/<Module>.h`.
 | `KamoHTTP`       | Foundation            | HTTP/1.1 server, parser, `KamoRequest`, `KamoResponse` and its helpers (JSON, plist, HTML, redirects, files, cookies) |
 | `KamoCore`       | KamoHTTP              | `KamoApplication`, router, controllers, middleware pipeline, `KamoContext`, errors, env, logger |
 | `KamoView`       | KamoCore              | Edge-like template engine (`{{ }}`, `@if`, `@each`, layouts, partials, components) |
-| `KamoSecurity`   | KamoCore, libcrypto   | Crypto helpers, password hashing, sessions, flash messages, auth, CSRF |
+| `KamoSecurity`   | KamoCore, libcrypto   | Crypto helpers, password hashing, sessions, flash messages, auth, CSRF, security headers, rate limiting |
 | `KamoValidation` | KamoSecurity          | VineJS-like validation schemas, 422 / redirect-back with errors |
 | `KamoORM`        | KamoCore, sqlite3     | SQLite connection, query builder, Active Record models, migrations |
 | `KamoHTML`       | KamoHTTP              | HTML written in Objective-C with Tailwind class helpers |
