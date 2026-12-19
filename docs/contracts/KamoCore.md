@@ -145,8 +145,9 @@ Error rendering order:
 
 1. object conforming to `KamoSelfRenderingException` -> `[e renderInContext:ctx]`,
    nothing else touches the response.
-2. `KamoHTTPException` -> status from the exception; a 5xx one is logged with
-   `KamoLogError` (`GET /path -> 500 <message>`).
+2. `KamoHTTPException` -> status from the exception, plus its `headers` set on
+   the response (`Retry-After`...); a 5xx one is logged with `KamoLogError`
+   (`GET /path -> 500 <message>`).
 3. anything else (any `NSException` or thrown object) -> 500, logged with `KamoLogError`.
 
 Then `app.errorHandler` (if it returns YES, done), else the default:
@@ -271,18 +272,22 @@ Calling `next()` twice is ignored (logged as a warning).
 | `KamoRequestLoggerMiddleware` | `[KamoRequestLoggerMiddleware new]`. Logs `GET /posts 200 1.2ms` at info. Register first. |
 | `KamoStaticFilesMiddleware` | `[KamoStaticFilesMiddleware middlewareForApplication:app]` serves `rootPath/public` (or `initWithDirectory:`). GET/HEAD only, `index.html` for directories, Content-Type by extension, `cacheControl` (default `public, max-age=0, must-revalidate`), ETag/Last-Modified, 304 on If-None-Match. Rejects `..`, dotfiles (except `.well-known`) and symlinks escaping the directory; falls through to `next()` when no file matches. |
 | `KamoMethodSpoofingMiddleware` | `[KamoMethodSpoofingMiddleware new]`. POST + `_method` (body field, or query) of PUT/PATCH/DELETE rewrites `request.method`. Must be global. |
-| `KamoCORSMiddleware` | `[[KamoCORSMiddleware alloc] initWithAllowedOrigins:@[@"https://app.example.com"]]` (`init` = `*`). Preflight OPTIONS -> 204. Properties: `allowedMethods`, `allowedHeaders` (nil echoes the request), `exposedHeaders`, `allowCredentials` (echoes origin), `maxAge`. |
+| `KamoCORSMiddleware` | `[[KamoCORSMiddleware alloc] initWithAllowedOrigins:@[@"https://app.example.com"]]` (`init` = `*`). Preflight OPTIONS -> 204. Properties: `allowedMethods`, `allowedHeaders` (nil echoes the request), `exposedHeaders`, `allowCredentials` (echoes the origin: with `*`, any origin gets credentialed access, so list origins), `maxAge`. |
 
 Recommended `start/kernel.m`:
 
 ```objc
 void KamoRegisterMiddleware(KamoApplication *app) {
     [app use:[KamoRequestLoggerMiddleware new]];
+    [app use:[KamoShieldMiddleware middleware]];          // KamoSecurity: headers, static files included
     [app use:[KamoStaticFilesMiddleware middlewareForApplication:app]];
     [app use:[KamoMethodSpoofingMiddleware new]];
-    // sessions, CSRF, auth: KamoSecurity
+    // sessions, CSRF, auth, rate limits: KamoSecurity
 }
 ```
+
+The static files middleware answers without calling `next()`, so only the
+middleware registered before it applies to files in `public/`.
 
 ## KamoContext
 
@@ -301,10 +306,14 @@ void KamoRegisterMiddleware(KamoApplication *app) {
 ```objc
 KamoAbort(404, @"Post not found");          // never returns
 @throw [KamoHTTPException exceptionWithStatus:409 message:@"Duplicate" payload:@{@"code": @"E_DUP"}];
+@throw [KamoHTTPException exceptionWithStatus:503 message:nil payload:nil
+                                      headers:@{@"Retry-After": @"120"}];
 ```
 
-`KamoHTTPException` (name `KamoHTTPExceptionName`) has `statusCode` and
-`payload`; a nil message uses the reason phrase. Adopt
+`KamoHTTPException` (name `KamoHTTPExceptionName`) has `statusCode`,
+`payload` (merged into the JSON error) and `headers` (set on the error
+response before `app.errorHandler` runs); a nil message uses the reason
+phrase. Adopt
 `KamoSelfRenderingException` (`renderInContext:`) on any exception class to
 render it yourself.
 
@@ -337,3 +346,9 @@ KamoLogInfo(@"Started %@", name);            // also Debug / Warn / Error
 One line per message on stderr: `2026-12-18T20:30:00Z INFO  message`. Level
 from `LOG_LEVEL` (`debug|info|warn|error|silent`, default info). Thread-safe.
 `outputHandler` (additive) redirects lines, e.g. in tests.
+
+`KamoLogEscape(string)` writes control characters (CR, LF, ESC...) as `\xNN`
+(`\u2028`, `\u2029` for the Unicode line separators):
+wrap values that come from a request (`KamoLogInfo(@"%@", KamoLogEscape(ctx.request.rawPath))`)
+so they cannot forge or break log lines. Kamo's own request and error lines
+log `rawPath` through it.

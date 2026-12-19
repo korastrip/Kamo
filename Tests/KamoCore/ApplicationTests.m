@@ -298,6 +298,18 @@ KAMO_TEST(AppHTTPExceptionRendering) {
     KTAssertEqualObjects(BodyJSON(res)[@"error"][@"message"], @"Conflict!");
 }
 
+KAMO_TEST(AppHTTPExceptionHeadersAreSent) {
+    KamoApplication *app = TestApp();
+    [app.router get:@"/limited" handler:^id(KamoContext *ctx) {
+        @throw [KamoHTTPException exceptionWithStatus:429 message:nil payload:nil
+                                              headers:@{@"Retry-After": @"30"}];
+    }];
+    KamoResponse *res = [app handleRequest:JSONReq(@"GET", @"/limited")];
+    KTAssertEqual(res.statusCode, 429);
+    KTAssertEqualObjects([res headerValue:@"Retry-After"], @"30");
+    KTAssertEqualObjects(BodyJSON(res)[@"error"][@"message"], @"Too Many Requests");
+}
+
 KAMO_TEST(AppUnknownExceptionsBecome500) {
     KamoApplication *app = TestApp();
     [app.router get:@"/boom" action:@"CoreTestPostsController#boom"];

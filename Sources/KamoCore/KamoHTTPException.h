@@ -20,6 +20,14 @@ extern NSExceptionName const KamoHTTPExceptionName;
 + (instancetype)exceptionWithStatus:(NSInteger)statusCode
                             message:(nullable NSString *)message
                             payload:(nullable NSDictionary<NSString *, id> *)payload;
+/// `headers` are set on the error response (Retry-After, WWW-Authenticate...).
++ (instancetype)exceptionWithStatus:(NSInteger)statusCode
+                            message:(nullable NSString *)message
+                            payload:(nullable NSDictionary<NSString *, id> *)payload
+                            headers:(nullable NSDictionary<NSString *, NSString *> *)headers;
+/// Headers the application sets on the error response, before
+/// app.errorHandler runs.
+@property (nonatomic, copy, readonly, nullable) NSDictionary<NSString *, NSString *> *headers;
 
 @end
 

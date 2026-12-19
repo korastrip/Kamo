@@ -342,6 +342,10 @@ static void KamoPrintException(id exception) {
         response.filePath = nil;
         [response header:@"Location" value:nil];
         [response status:status];
+        if (httpException) {
+            NSDictionary<NSString *, NSString *> *headers = [(KamoHTTPException *)exception headers];
+            for (NSString *name in headers) [response header:name value:headers[name]];
+        }
 
         KamoErrorHandler handler = self.errorHandler;
         if (handler && handler(ctx, status, exception)) return;
