@@ -54,7 +54,9 @@ int main(int argc, const char *argv[]) {
 `--ansi` / `--no-ansi` anywhere in the arguments (before `--`) set
 `app.terminal.colors` and are removed before the command sees its arguments.
 
-`routes` prints one row per route: methods (GET blue, HEAD gray, POST/PUT/PATCH
+`routes` prints one row per route, in registration order (matching does not
+depend on it: see Priority below, so `GET /posts/create` from `resource:`
+wins over `/posts/:id` either way): methods (GET blue, HEAD gray, POST/PUT/PATCH
 yellow, DELETE red, GET implies HEAD), the pattern with `:params` in yellow,
 dotted leaders, then `name › Controller#action` (or whichever exists), and a
 right-aligned `Showing [N] routes`. `-v` lists each route's middleware under
