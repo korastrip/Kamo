@@ -277,8 +277,9 @@ Rows with dotted leaders, in sections:
 - Files: number of controllers, models, middleware, migrations, seeders, views.
 
 `--only=environment|application|files` keeps one section; `--json` prints
-`{"environment": {"kamo_cli": ...}, "application": {...}, "files": {...}}`
-(keys are the labels in snake case).
+`{"application": {...}, "environment": {"kamo_cli": ...}, "files": {...}}`
+(keys are the labels in snake case, sorted; 2-space indent; slashes are not
+escaped).
 
 ### `kamo version`
 

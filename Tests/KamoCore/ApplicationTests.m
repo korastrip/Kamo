@@ -576,6 +576,8 @@ KAMO_TEST(AppCommandOutputUsesTheTerminal) {
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"routes", @"--json" ]]), 0);
     NSArray *routes = [NSJSONSerialization JSONObjectWithData:[output dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
     KTAssertTrue([routes isKindOfClass:[NSArray class]] && routes.count >= 2);
+    KTAssertContains(output, @"\"pattern\": \"/posts/:id\"");
+    KTAssertTrue([output hasPrefix:@"[\n  {\n    \"action\": \"PostsController#show\",\n    \"methods\": ["]);
 
     [output setString:@""];
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"help", @"--raw" ]]), 0);

@@ -165,6 +165,28 @@ KAMO_TEST(TerminalSuggestions) {
     KTAssertEqual(KamoTerminalSuggestions(@"zzz", names).count, 0);
 }
 
+KAMO_TEST(TerminalJSONIsSortedAndKeepsSlashes) {
+    NSString *json = KamoTerminalJSON(@{@"pattern": @"/posts/:id", @"methods": @[@"GET", @"HEAD"],
+                                        @"name": [NSNull null], @"middleware": @[], @"count": @2,
+                                        @"nested": @{@"b": @"back\\slash/\"quote\"", @"a": @{}}});
+    KTAssertEqualObjects(json, @"{\n"
+                                @"  \"count\": 2,\n"
+                                @"  \"methods\": [\n"
+                                @"    \"GET\",\n"
+                                @"    \"HEAD\"\n"
+                                @"  ],\n"
+                                @"  \"middleware\": [],\n"
+                                @"  \"name\": null,\n"
+                                @"  \"nested\": {\n"
+                                @"    \"a\": {},\n"
+                                @"    \"b\": \"back\\\\slash/\\\"quote\\\"\"\n"
+                                @"  },\n"
+                                @"  \"pattern\": \"/posts/:id\"\n"
+                                @"}\n");
+    id parsed = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+    KTAssertEqualObjects(parsed[@"nested"][@"b"], @"back\\slash/\"quote\"");
+}
+
 KAMO_TEST(TerminalDecodesKeys) {
     NSArray<KamoKey *> *keys = [KamoKey keysFromString:@"a\r\033[A\033[B\177\003é\033[3~"];
     KTAssertEqual(keys.count, 8);

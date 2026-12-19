@@ -581,8 +581,7 @@ static NSString *KamoMiddlewareName(id middleware) {
     }
 
     if ([arguments containsObject:@"--json"]) {
-        NSData *data = [NSJSONSerialization dataWithJSONObject:routes options:NSJSONWritingPrettyPrinted error:NULL];
-        t.output([[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] stringByAppendingString:@"\n"]);
+        t.output(KamoTerminalJSON(routes));
         return 0;
     }
     if (!routes.count) {

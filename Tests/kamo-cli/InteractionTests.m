@@ -128,6 +128,9 @@ KAMO_TEST(AboutDescribesToolchainAndApp) {
     KTAssertEqualObjects(json[@"application"][@"url"], @"http://localhost:4000");
     KTAssertEqualObjects(json[@"application"][@"debug_build"], @"not built");
     KTAssertEqualObjects(json[@"files"][@"models"], @"1");
+    // Sorted keys, slashes as they are.
+    KTAssertTrue([run.output hasPrefix:@"{\n  \"application\": {\n    \"app_key\": "]);
+    KTAssertTrue([run.output rangeOfString:@"\\/"].location == NSNotFound);
     if (!KamoCLIInstalledKamoPrefix()) KTAssertEqualObjects(json[@"application"][@"kamo"], @"GitHub (v1.0.0)");
 
     run = [KamoCLITestRun runIn:root];

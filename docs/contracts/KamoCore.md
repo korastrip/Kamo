@@ -50,8 +50,9 @@ int main(int argc, const char *argv[]) {
 yellow, DELETE red, GET implies HEAD), the pattern with `:params` in yellow,
 dotted leaders, then `name › Controller#action` (or whichever exists), and a
 right-aligned `Showing [N] routes`. `-v` lists each route's middleware under
-it. `--json` prints `[{"methods", "pattern", "name", "action", "middleware"}]`
-(`null` for a missing name/action). No routes: an INFO line.
+it. `--json` prints `[{"action", "methods", "middleware", "name", "pattern"}]`
+(`null` for a missing name/action; keys sorted, 2-space indent, slashes not
+escaped: `"/posts/:id"`). No routes: an INFO line.
 
 `help --raw` prints `name<TAB>summary` per registered command (what `kamo
 list` reads); `help` (also `list`, `-h`) prints usage and every command,
@@ -84,6 +85,7 @@ the same file). Output for commands, shared look with the CLI:
 | `KamoKey +keysFromString:` | Decodes keys ("\r" Enter, "\033[B" Down, "\003" Cancel): set `keyReader` to script prompts in tests. |
 | `KamoTerminalSuggestions(name, candidates)` | Up to 5 close names ("did you mean"). |
 | `KamoTerminalVisibleLength`, `KamoTerminalStripStyles`, `KamoTerminalFormatDuration` | Helpers. |
+| `KamoTerminalJSON(object)` | Pretty JSON with sorted keys and unescaped slashes, identical on macOS and Linux (`routes --json`, `kamo about --json`). |
 
 An exception escaping `runWithArguments:` (a command, the server start)
 prints `error: <name>: <reason>` on stderr and returns 1.

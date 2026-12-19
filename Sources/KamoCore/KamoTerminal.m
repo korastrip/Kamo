@@ -87,6 +87,7 @@ static NSString *Namespace(NSString *name) {
 NSArray<NSString *> *KamoTerminalSuggestions(NSString *name, NSArray<NSString *> *candidates) {
     NSString *needle = name.lowercaseString;
     if (!needle.length) return @[];
+
     NSUInteger threshold = MAX((NSUInteger)2, (needle.length + 2) / 3);
     NSString *needleNamespace = Namespace(needle) ?: needle;
     NSUInteger namespaceThreshold = MAX((NSUInteger)1, (needleNamespace.length + 2) / 3);
@@ -115,6 +116,67 @@ NSArray<NSString *> *KamoTerminalSuggestions(NSString *name, NSArray<NSString *>
         return byScore != NSOrderedSame ? byScore : [a compare:b];
     }];
     return sorted.count > 5 ? [sorted subarrayWithRange:NSMakeRange(0, 5)] : sorted;
+}
+
+static void AppendJSON(NSMutableString *out, id value, NSUInteger depth) {
+    NSString *indent = [@"" stringByPaddingToLength:(depth + 1) * 2 withString:@" " startingAtIndex:0];
+    NSString *closing = [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0];
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dictionary = value;
+        if (!dictionary.count) {
+            [out appendString:@"{}"];
+            return;
+        }
+        [out appendString:@"{\n"];
+        NSArray *keys = [dictionary.allKeys sortedArrayUsingSelector:@selector(compare:)];
+        for (NSUInteger i = 0; i < keys.count; i++) {
+            [out appendString:indent];
+            AppendJSON(out, [keys[i] description], depth + 1);
+            [out appendString:@": "];
+            AppendJSON(out, dictionary[keys[i]], depth + 1);
+            [out appendString:i + 1 < keys.count ? @",\n" : @"\n"];
+        }
+        [out appendFormat:@"%@}", closing];
+    } else if ([value isKindOfClass:[NSArray class]]) {
+        NSArray *array = value;
+        if (!array.count) {
+            [out appendString:@"[]"];
+            return;
+        }
+        [out appendString:@"[\n"];
+        for (NSUInteger i = 0; i < array.count; i++) {
+            [out appendString:indent];
+            AppendJSON(out, array[i], depth + 1);
+            [out appendString:i + 1 < array.count ? @",\n" : @"\n"];
+        }
+        [out appendFormat:@"%@]", closing];
+    } else if (!value || value == [NSNull null]) {
+        [out appendString:@"null"];
+    } else {
+        // Scalars go through NSJSONSerialization (escaping, numbers, booleans);
+        // "\/" is turned back into "/" on every platform.
+        if (![value isKindOfClass:[NSNumber class]]) value = [value description];
+        NSData *data = [NSJSONSerialization dataWithJSONObject:@[value] options:0 error:NULL];
+        NSString *json = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"[null]";
+        json = [json substringWithRange:NSMakeRange(1, json.length - 2)];
+        NSUInteger start = 0;
+        for (NSUInteger i = 0; i + 1 < json.length; i++) {
+            if ([json characterAtIndex:i] != '\\') continue;
+            if ([json characterAtIndex:i + 1] == '/') {
+                [out appendString:[json substringWithRange:NSMakeRange(start, i - start)]];
+                start = i + 1;
+            }
+            i++;
+        }
+        [out appendString:[json substringFromIndex:start]];
+    }
+}
+
+NSString *KamoTerminalJSON(id object) {
+    NSMutableString *out = [NSMutableString string];
+    AppendJSON(out, object, 0);
+    [out appendString:@"\n"];
+    return out;
 }
 
 static NSString *Repeat(NSString *text, NSInteger count) {

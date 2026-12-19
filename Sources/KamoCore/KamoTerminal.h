@@ -198,4 +198,9 @@ NSString *KamoTerminalFormatDuration(NSTimeInterval seconds);
 /// distance, a shared prefix, or `name` being a command namespace ("make").
 NSArray<NSString *> *KamoTerminalSuggestions(NSString *name, NSArray<NSString *> *candidates);
 
+/// Pretty-printed JSON (2-space indent, then a newline) with sorted keys and
+/// unescaped slashes, the same on every platform. Dictionaries, arrays,
+/// strings, numbers and NSNull; anything else is written as its description.
+NSString *KamoTerminalJSON(id object);
+
 NS_ASSUME_NONNULL_END

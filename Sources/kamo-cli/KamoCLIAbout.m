@@ -226,8 +226,7 @@ static int AboutCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
             for (NSArray<NSString *> *row in section[1]) values[JSONKey(row[0])] = row[1];
             json[JSONKey(section[0])] = values;
         }
-        NSData *data = [NSJSONSerialization dataWithJSONObject:json options:NSJSONWritingPrettyPrinted error:NULL];
-        context.terminal.output([[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] stringByAppendingString:@"\n"]);
+        context.terminal.output(KamoTerminalJSON(json));
         return 0;
     }
 
