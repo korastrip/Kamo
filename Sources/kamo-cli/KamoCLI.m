@@ -344,8 +344,17 @@ static BOOL IsVersionFlag(NSString *arg) {
     return [arg isEqualToString:@"--version"] || [arg isEqualToString:@"-V"];
 }
 
+// -h / --help before `--`.
+static BOOL AsksForHelp(NSArray<NSString *> *arguments) {
+    for (NSString *arg in arguments) {
+        if ([arg isEqualToString:@"--"]) return NO;
+        if (IsHelpFlag(arg)) return YES;
+    }
+    return NO;
+}
+
 static int RunCommand(KamoCLIContext *context, KamoCLICommand *command, NSArray<NSString *> *rest) {
-    if (rest.count == 1 && IsHelpFlag(rest[0])) {
+    if (command.passthrough && AsksForHelp(rest)) {
         PrintCommandHelp(context, command);
         return 0;
     }
@@ -378,7 +387,13 @@ static int UnknownCommand(KamoCLIContext *context, NSString *name, NSArray<NSStr
     NSString *root = KamoCLIFindProjectRoot(context.workingDirectory);
     NSDictionary<NSString *, NSString *> *appCommands = root ? KamoCLIAppCommands(root) : @{};
     NSArray<NSString *> *arguments = [@[name] arrayByAddingObjectsFromArray:rest];
-    if (appCommands[name]) return KamoCLIForwardToApp(context, arguments);
+    if (appCommands[name]) {
+        if (AsksForHelp(rest)) {
+            PrintCommandHelp(context, KamoCLIAppCommand(name, appCommands[name]));
+            return 0;
+        }
+        return KamoCLIForwardToApp(context, arguments);
+    }
 
     NSArray<NSString *> *suggestions = KamoCLISuggestions(name, appCommands.allKeys);
     NSArray<NSString *> *builtinSuggestions = KamoCLISuggestions(name, @[]);

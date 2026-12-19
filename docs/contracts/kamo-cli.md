@@ -22,7 +22,9 @@ it in the current directory and its parents: the first directory holding both
 
 Accepted anywhere for built-in commands (before `--`), and before the command
 name for commands forwarded to the app (`kamo -q migration:run`; arguments
-after a forwarded command's name reach the app unchanged).
+after a forwarded command's name reach the app unchanged, except `-h` /
+`--help` before `--`, which print the command's help instead of running it,
+for the forwarded commands below and for the app's own).
 
 | Option | |
 |---|---|
@@ -57,7 +59,8 @@ Foundation only), compiled into the CLI and also used by application commands
 
 When `kamo` runs the app (forwarded commands, `serve`), it passes its settings
 through the environment: `FORCE_COLOR=1` or `NO_COLOR=1`, `KAMO_VERBOSITY`
-(-1 quiet to 2) and `KAMO_NO_INTERACTION=1`.
+(-1 quiet to 2), `KAMO_NO_INTERACTION=1` and `KAMO_CLI=1` (the app then
+writes `kamo <command>` in its help and errors).
 
 ## Project
 
@@ -201,13 +204,16 @@ unchanged and the app's exit code is returned.
 
 | Command | Provided by |
 |---|---|
-| `kamo routes [-v] [--json]` | KamoCore |
+| `kamo routes [-v\|--verbose] [--json]` | KamoCore |
 | `kamo migration:run` | KamoORM |
 | `kamo migration:rollback [--force]` | KamoORM |
 | `kamo migration:status` | KamoORM |
 | `kamo migration:reset [--force]` | KamoORM |
 | `kamo migration:fresh [--seed] [--force]` | KamoORM |
-| `kamo db:seed [SeederClass...]` | KamoORM |
+| `kamo db:seed [<SeederClass>...]` | KamoORM |
+
+Their help (`kamo routes --help`, `kamo help routes`) lists these options
+(`--force`: run it even with `KAMO_ENV=production`); the app parses them.
 
 Their output (see the KamoCore and KamoORM contracts) follows Artisan:
 `INFO  Running migrations.` then one dotted row per migration with its
@@ -219,7 +225,8 @@ with `:params` highlighted, `name › Controller#action` and
 Unknown command names are resolved in this order:
 
 1. A command the app registers (`registerCommand:summary:handler:`), as listed
-   by an existing build (`<binary> help --raw`): forwarded.
+   by an existing build (`<binary> help --raw`): forwarded (with `-h`/`--help`:
+   its help, usage `kamo <name> [arguments...]`, without building).
 2. A name with a colon whose namespace is not `make`/`key`: forwarded when
    the namespace is one kamo knows (`db:wipe`) or when no built-in command is
    close (`cache:clear`); a typo of a built-in (`migraton:run`) is not.
@@ -233,7 +240,8 @@ Unknown command names are resolved in this order:
 
 ## Generators
 
-All take one name, accept `-f, --force`, and refuse to write anything when a
+All take one name, accept `-f, --force` (every usage line ends with
+`[--force]`), and refuse to write anything when a
 target file exists (every conflict is listed as `SKIPPED: create <path>
 (already exists)`, then an ERROR). Each written file is a `DONE:    create
 <path>` line (`overwrite` with `--force`); a follow-up hint (the route to add,

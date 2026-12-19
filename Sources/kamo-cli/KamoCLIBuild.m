@@ -203,6 +203,8 @@ static void ExportTerminalSettings(KamoTerminal *terminal) {
         unsetenv("FORCE_COLOR");
     }
     setenv("KAMO_VERBOSITY", [NSString stringWithFormat:@"%ld", (long)terminal.verbosity].UTF8String, 1);
+    // The app then names its commands `kamo <command>` in help and errors.
+    setenv("KAMO_CLI", "1", 1);
     if (!terminal.interactive) setenv("KAMO_NO_INTERACTION", "1", 1);
 }
 
@@ -332,7 +334,9 @@ int KamoCLIForwardToApp(KamoCLIContext *context, NSArray<NSString *> *arguments)
     return code;
 }
 
-static KamoCLICommand *Forwarded(NSString *name, NSString *group, NSString *summary, NSString *usage) {
+// Options of forwarded commands are only shown in help: the app parses them.
+static KamoCLICommand *Forwarded(NSString *name, NSString *group, NSString *summary, NSString *usage,
+                                 NSArray<KamoCLIOption *> *options) {
     KamoCLICommand *command = [KamoCLICommand new];
     command.name = name;
     command.group = group;
@@ -342,7 +346,7 @@ static KamoCLICommand *Forwarded(NSString *name, NSString *group, NSString *summ
         @"Builds the app (build/debug, or build/release when KAMO_BUILD=release), then runs\n"
         @"`<app binary> %@` from the project root. Arguments are passed through unchanged.", name];
     command.passthrough = YES;
-    command.options = @[];
+    command.options = options;
     command.handler = ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
         return KamoCLIForwardToApp(context, [@[name] arrayByAddingObjectsFromArray:arguments.positional]);
     };
@@ -351,7 +355,7 @@ static KamoCLICommand *Forwarded(NSString *name, NSString *group, NSString *summ
 
 KamoCLICommand *KamoCLIAppCommand(NSString *name, NSString *summary) {
     KamoCLICommand *command = Forwarded(name, @"Application", summary.length ? summary : @"Registered by the application",
-                                        @"[arguments...]");
+                                        @"[arguments...]", @[]);
     command.details = [NSString stringWithFormat:
         @"Registered by the application (registerCommand:summary:handler:). kamo builds the app\n"
         @"(build/debug, or build/release when KAMO_BUILD=release), then runs `<app binary> %@`\n"
@@ -388,15 +392,19 @@ NSArray<KamoCLICommand *> *KamoCLIBuildCommands(void) {
         return BuildCommand(context, arguments);
     };
 
+    KamoCLIOption *force = [KamoCLIOption flag:@"force" summary:@"Run it even in production (KAMO_ENV=production)"];
     return @[
         serve,
         build,
-        Forwarded(@"routes", @"Development", @"List the app's routes", @""),
-        Forwarded(@"migration:run", @"Database", @"Run pending migrations", @""),
-        Forwarded(@"migration:rollback", @"Database", @"Roll back the last batch of migrations", @""),
-        Forwarded(@"migration:status", @"Database", @"Show which migrations ran", @""),
-        Forwarded(@"migration:reset", @"Database", @"Roll back every migration", @""),
-        Forwarded(@"migration:fresh", @"Database", @"Drop every table and run all migrations", @"[--seed]"),
-        Forwarded(@"db:seed", @"Database", @"Run seeders (all, or the classes given)", @"[SeederClass...]"),
+        Forwarded(@"routes", @"Development", @"List the app's routes", @"[-v|--verbose] [--json]",
+                  @[[KamoCLIOption flag:@"verbose" shortName:@"v" summary:@"Show each route's middleware"],
+                    [KamoCLIOption flag:@"json" summary:@"Print the routes as JSON"]]),
+        Forwarded(@"migration:run", @"Database", @"Run pending migrations", @"", @[]),
+        Forwarded(@"migration:rollback", @"Database", @"Roll back the last batch of migrations", @"[--force]", @[force]),
+        Forwarded(@"migration:status", @"Database", @"Show which migrations ran", @"", @[]),
+        Forwarded(@"migration:reset", @"Database", @"Roll back every migration", @"[--force]", @[force]),
+        Forwarded(@"migration:fresh", @"Database", @"Drop every table and run all migrations", @"[--seed] [--force]",
+                  @[[KamoCLIOption flag:@"seed" summary:@"Run every seeder afterwards"], force]),
+        Forwarded(@"db:seed", @"Database", @"Run seeders (all, or the classes given)", @"[<SeederClass>...]", @[]),
     ];
 }

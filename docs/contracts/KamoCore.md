@@ -41,7 +41,15 @@ int main(int argc, const char *argv[]) {
 ./app routes [-v] [--json]         route list (Laravel route:list style)
 ./app help [--raw]                 built-ins + registered commands, by namespace
 ./app <registered> [args...]       runs it; exit code returned (exception -> 1)
+./app <command> --help             that command's description and usage
 ```
+
+`-h` or `--help` among a command's arguments (before `--`) prints
+`Description:` (its summary) and `Usage:` (`./app routes [-v|--verbose]
+[--json]`, `./app serve [--host <h>] [--port <p>]`, `./app <registered>
+[arguments...]`) and returns 0 without running it. Run by `kamo`
+(environment `KAMO_CLI=1`), the usage line says `kamo <command>`.
+`./app --help` is `./app help`.
 
 `--ansi` / `--no-ansi` anywhere in the arguments (before `--`) set
 `app.terminal.colors` and are removed before the command sees its arguments.

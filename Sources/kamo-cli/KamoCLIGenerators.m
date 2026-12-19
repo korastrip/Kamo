@@ -271,7 +271,7 @@ static KamoCLICommand *Generator(NSString *name, NSString *summary, NSString *us
     command.name = name;
     command.group = @"Generators";
     command.summary = summary;
-    command.usage = usage;
+    command.usage = [usage stringByAppendingString:@" [--force]"];
     command.details = details;
     command.options = [extraOptions arrayByAddingObject:ForceOption()];
     command.handler = handler;

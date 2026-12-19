@@ -45,6 +45,32 @@ KAMO_TEST(CommandsEveryCommandHasHelp) {
     }
 }
 
+KAMO_TEST(CommandsUsageListsEveryOption) {
+    for (KamoCLICommand *command in KamoCLIAllCommands()) {
+        for (KamoCLIOption *option in command.options) {
+            NSString *flag = [@"--" stringByAppendingString:option.name];
+            if ([command.usage rangeOfString:flag].location == NSNotFound) {
+                KTFail(@"kamo %@: usage \"%@\" does not list %@", command.name, command.usage, flag);
+            }
+        }
+    }
+    KTAssertEqualObjects(KamoCLICommandNamed(@"routes").usage, @"[-v|--verbose] [--json]");
+}
+
+KAMO_TEST(CommandsForwardedShowHelpForAnyHelpFlag) {
+    for (NSArray *arguments in @[@[@"routes", @"-h"], @[@"routes", @"--help"], @[@"routes", @"--json", @"-h"],
+                                 @[@"--no-ansi", @"routes", @"--help"], @[@"migration:fresh", @"--seed", @"--help"]]) {
+        KamoCLITestRun *run = [KamoCLITestRun runIn:NSTemporaryDirectory()];
+        KTAssertEqual([run kamo:arguments], 0);
+        KTAssertContains(run.output, ([NSString stringWithFormat:@"Usage:\n  kamo %@", arguments[[arguments[0] hasPrefix:@"-"] ? 1 : 0]]));
+    }
+    KamoCLITestRun *run = [KamoCLITestRun runIn:NSTemporaryDirectory()];
+    KTAssertEqual(([run kamo:@[@"routes", @"--help"]]), 0);
+    KTAssertContains(run.output, @"kamo routes [-v|--verbose] [--json]");
+    KTAssertContains(run.output, @"  -v, --verbose  Show each route's middleware\n");
+    KTAssertContains(run.output, @"      --json     Print the routes as JSON\n");
+}
+
 KAMO_TEST(CommandsForwardedListMatchesORMAndCore) {
     NSArray *names = KamoCLIForwardedCommandNames();
     for (NSString *name in @[@"migration:run", @"migration:rollback", @"migration:status", @"migration:reset",

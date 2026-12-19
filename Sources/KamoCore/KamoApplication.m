@@ -6,6 +6,7 @@
 
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static NSExceptionName const KamoControllerExceptionName = @"KamoControllerException";
 static NSExceptionName const KamoMiddlewareExceptionName = @"KamoMiddlewareException";
@@ -468,16 +469,51 @@ static void KamoPrintException(id exception) {
     }
 }
 
+static BOOL KamoWantsHelp(NSArray<NSString *> *arguments) {
+    for (NSString *argument in arguments) {
+        if ([argument isEqualToString:@"--"]) return NO;
+        if ([argument isEqualToString:@"-h"] || [argument isEqualToString:@"--help"]) return YES;
+    }
+    return NO;
+}
+
+// "<command> --help": what the command does and how to call it.
+- (void)printHelpForCommand:(NSString *)name summary:(NSString *)summary usage:(NSString *)usage program:(NSString *)program {
+    KamoTerminal *t = self.terminal;
+    NSMutableString *help = [NSMutableString string];
+    [help appendFormat:@"%@\n  %@\n\n", [t yellow:@"Description:"], summary.length ? summary : name];
+    [help appendFormat:@"%@\n  %@ %@ %@\n", [t yellow:@"Usage:"], program, name, usage];
+    [t write:help];
+}
+
 - (int)dispatchArguments:(NSArray<NSString *> *)arguments {
     NSArray *args = arguments.count > 1 ? [arguments subarrayWithRange:NSMakeRange(1, arguments.count - 1)] : @[];
     NSString *name = args.firstObject;
+    // Run by kamo (forwarded commands): point to kamo's commands, not the binary.
+    BOOL underKamo = getenv("KAMO_CLI") != NULL;
     NSString *program = [arguments.firstObject lastPathComponent] ?: @"app";
+    NSString *invocation = underKamo ? @"kamo" : [@"./" stringByAppendingString:program];
 
+    if ([name isEqualToString:@"--help"]) name = @"help";
     if (name == nil || [name hasPrefix:@"--"]) return [self serveWithOptions:args];
     NSArray *rest = [args subarrayWithRange:NSMakeRange(1, args.count - 1)];
 
-    if ([name isEqualToString:@"serve"]) return [self serveWithOptions:rest];
-    if ([name isEqualToString:@"routes"]) return [self printRoutes:rest];
+    if ([name isEqualToString:@"serve"]) {
+        if (KamoWantsHelp(rest)) {
+            [self printHelpForCommand:name summary:@"Start the HTTP server (the default command)"
+                                usage:@"[--host <h>] [--port <p>]" program:invocation];
+            return 0;
+        }
+        return [self serveWithOptions:rest];
+    }
+    if ([name isEqualToString:@"routes"]) {
+        if (KamoWantsHelp(rest)) {
+            [self printHelpForCommand:name summary:@"List the registered routes (-v: with their middleware)"
+                                usage:@"[-v|--verbose] [--json]" program:invocation];
+            return 0;
+        }
+        return [self printRoutes:rest];
+    }
     if ([name isEqualToString:@"help"] || [name isEqualToString:@"-h"] || [name isEqualToString:@"list"]) {
         [self printHelp:program raw:[rest containsObject:@"--raw"]];
         return 0;
@@ -488,6 +524,10 @@ static void KamoPrintException(id exception) {
     NSArray *names = [_commands.allKeys arrayByAddingObjectsFromArray:@[@"serve", @"routes", @"help"]];
     [_lock unlock];
     if (command) {
+        if (KamoWantsHelp(rest)) {
+            [self printHelpForCommand:name summary:command.summary usage:@"[arguments...]" program:invocation];
+            return 0;
+        }
         return command.handler(self, rest);
     }
 

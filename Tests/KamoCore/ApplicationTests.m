@@ -549,6 +549,13 @@ KAMO_TEST(AppRunsRegisteredCommands) {
     }];
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"greet", @"--loud", @"bob" ]]), 7);
     KTAssertEqualObjects(received, (@[ @"--loud", @"bob" ]));
+    // -h / --help (before --) show the command's help instead of running it.
+    received = nil;
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"greet", @"--loud", @"--help" ]]), 0);
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"greet", @"-h" ]]), 0);
+    KTAssertNil(received);
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"greet", @"--", @"-h" ]]), 7);
+    KTAssertEqualObjects(received, (@[ @"--", @"-h" ]));
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"routes" ]]), 0);
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"help" ]]), 0);
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"unknown-command" ]]), 1);
@@ -571,6 +578,14 @@ KAMO_TEST(AppCommandOutputUsesTheTerminal) {
     KTAssertContains(output, @"posts.show › PostsController#show\n");
     KTAssertContains(output, @"  POST       /posts ...");
     KTAssertContains(output, @"Showing [");
+
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"routes", @"--help" ]]), 0);
+    KTAssertContains(output, @"Usage:\n  ./app routes [-v|--verbose] [--json]\n");
+    KTAssertTrue([output rangeOfString:@"Showing"].location == NSNotFound);
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[ @"./app", @"cache:clear", @"--help" ]]), 0);
+    KTAssertEqualObjects(output, @"Description:\n  Clear the cache\n\nUsage:\n  ./app cache:clear [arguments...]\n");
 
     [output setString:@""];
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"routes", @"--json" ]]), 0);

@@ -39,6 +39,12 @@ KAMO_TEST(HelpShowsAppCommands) {
     KTAssertEqual(([run kamo:@[@"--help", @"posts:prune-drafts"]]), 0);
     KTAssertContains(run.output, @"kamo posts:prune-drafts [arguments...]");
 
+    // --help after an app command's name shows its help instead of running it.
+    run = [KamoCLITestRun runIn:root];
+    KTAssertEqual(([run kamo:@[@"posts:prune-drafts", @"--dry-run", @"-h"]]), 0);
+    KTAssertContains(run.output, @"kamo posts:prune-drafts [arguments...]");
+    KTAssertTrue([run.output rangeOfString:@"ran "].location == NSNotFound);
+
     run = [KamoCLITestRun runIn:root];
     KTAssertEqual(([run kamo:@[@"help", @"posts:prune-draft"]]), 2);
     KTAssertContains(run.errors, @"Did you mean \"posts:prune-drafts\"?");
