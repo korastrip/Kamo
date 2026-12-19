@@ -3,6 +3,8 @@
 #import "KamoHTTPUtilities.h"
 #import "KamoMultipart.h"
 
+#include <string.h>
+
 #pragma mark - KamoUploadedFile
 
 // A NUL ends the name, as the file system would read it ("evil.php\0.jpg" is
@@ -350,12 +352,74 @@ static BOOL KamoIsTrusted(NSString *address, NSArray<NSString *> *trusted) {
     [_lock unlock];
 }
 
+// Containers nested deeper than this are refused before parsing: the
+// recursive parsers of GNUstep overflow the stack on a few hundred kilobytes
+// of "[[[[...", which would crash the whole server.
+static const NSUInteger KamoBodyMaxDepth = 256;
+
+static BOOL KamoJSONDepthIsReasonable(NSData *data) {
+    const unsigned char *bytes = data.bytes;
+    NSUInteger length = data.length, depth = 0;
+    BOOL inString = NO, escaped = NO;
+    for (NSUInteger i = 0; i < length; i++) {
+        unsigned char c = bytes[i];
+        if (inString) {
+            if (escaped) escaped = NO;
+            else if (c == '\\') escaped = YES;
+            else if (c == '"') inString = NO;
+        } else if (c == '"') {
+            inString = YES;
+        } else if (c == '[' || c == '{') {
+            if (++depth > KamoBodyMaxDepth) return NO;
+        } else if ((c == ']' || c == '}') && depth > 0) {
+            depth--;
+        }
+    }
+    return YES;
+}
+
+static BOOL KamoMatchesTag(const unsigned char *bytes, NSUInteger length, NSUInteger at, const char *name) {
+    size_t n = strlen(name);
+    if (at + n > length || memcmp(bytes + at, name, n) != 0) return NO;
+    if (at + n == length) return YES;
+    unsigned char next = bytes[at + n];
+    return next == '>' || next == '/' || next == ' ' || next == '\t' || next == '\r' || next == '\n';
+}
+
+// XML property lists: counts <array> and <dict> elements. Binary plists are
+// checked by the parser itself (object references, not nesting).
+static BOOL KamoPlistDepthIsReasonable(NSData *data) {
+    const unsigned char *bytes = data.bytes;
+    NSUInteger length = data.length, depth = 0;
+    if (length >= 6 && memcmp(bytes, "bplist", 6) == 0) return YES;
+    for (NSUInteger i = 0; i + 1 < length; i++) {
+        if (bytes[i] != '<') continue;
+        BOOL closing = bytes[i + 1] == '/';
+        NSUInteger at = i + (closing ? 2 : 1);
+        if (!KamoMatchesTag(bytes, length, at, "array") && !KamoMatchesTag(bytes, length, at, "dict")) continue;
+        if (closing) {
+            if (depth > 0) depth--;
+            continue;
+        }
+        NSUInteger end = at;
+        while (end < length && bytes[end] != '>') end++;
+        if (end > at && end < length && bytes[end - 1] == '/') continue;
+        if (++depth > KamoBodyMaxDepth) return NO;
+    }
+    return YES;
+}
+
 - (void)parseBody {
     _allFiles = @[];
     if (_body.length == 0) return;
     NSString *type = self.contentType;
     NSError *error = nil;
 
+    if (([self isJSON] && !KamoJSONDepthIsReasonable(_body)) || ([self isPlist] && !KamoPlistDepthIsReasonable(_body))) {
+        _bodyParseError = [NSError errorWithDomain:@"KamoHTTP" code:400
+                                          userInfo:@{ NSLocalizedDescriptionKey: @"Request body is nested too deeply" }];
+        return;
+    }
     if ([self isJSON]) {
         _parsedBody = [NSJSONSerialization JSONObjectWithData:_body options:NSJSONReadingAllowFragments error:&error];
     } else if ([self isPlist]) {

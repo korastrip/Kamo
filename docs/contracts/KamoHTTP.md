@@ -61,7 +61,9 @@ Content-Type:
 | anything else, or an empty body | `nil` |
 
 If parsing fails, `parsedBody` is nil and `bodyParseError` is set; this layer
-never throws.
+never throws. JSON and XML plist bodies nested deeper than 256 arrays or
+objects are refused before parsing ("Request body is nested too deeply"):
+GNUstep's recursive parsers would overflow the stack and crash the process.
 
 ```objc
 [req all];                         // query merged with a dictionary body (body wins)
@@ -231,6 +233,7 @@ KamoHTTPDateString(date);                 // "Sun, 06 Nov 1994 08:49:37 GMT" (no
 KamoISO8601String(date);                  // "1994-11-06T08:49:37.000Z"
 KamoMIMETypeForPath(@"app.css");          // "text/css; charset=utf-8"
 KamoParseHeaderParameters(@"form-data; name=\"x\"", &params);
+KamoJSONUnescapeSlashes(data);            // "\/" -> "/" in JSON from NSJSONSerialization (GNUstep escapes them)
 ```
 
 `KamoConformsToProtocol(object, @protocol(P))` answers like

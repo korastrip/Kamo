@@ -130,6 +130,66 @@ KAMO_TEST(RequestInvalidJSONSetsError) {
     KTAssertEqualObjects([r all], @{});
 }
 
+// Parses `body` on a thread with a small stack, like a server worker.
+static id ParseOnSmallStack(NSString *contentType, NSData *body, NSError **error) {
+    KamoRequest *r = Req(@"POST", @"/", @{@"Content-Type": contentType}, body);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block id parsed = nil;
+    NSThread *thread = [[NSThread alloc] initWithBlock:^{
+        @autoreleasepool {
+            parsed = r.parsedBody;
+        }
+        dispatch_semaphore_signal(done);
+    }];
+    thread.stackSize = 512 * 1024;
+    [thread start];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    if (error) *error = r.bodyParseError;
+    return parsed;
+}
+
+static NSData *Nested(NSString *open, NSString *close, NSUInteger depth, NSString *prefix, NSString *suffix) {
+    NSMutableString *s = [NSMutableString stringWithString:prefix];
+    for (NSUInteger i = 0; i < depth; i++) [s appendString:open];
+    for (NSUInteger i = 0; i < depth; i++) [s appendString:close];
+    [s appendString:suffix];
+    return [s dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+KAMO_TEST(RequestRejectsDeeplyNestedBodies) {
+    NSError *error = nil;
+    // Deep nesting used to overflow the stack of GNUstep's parsers (a crash
+    // of the whole server from one small request).
+    KTAssertNil(ParseOnSmallStack(@"application/json", Nested(@"[", @"]", 200000, @"", @""), &error));
+    KTAssertNotNil(error);
+    error = nil;
+    KTAssertNil(ParseOnSmallStack(@"application/json", Nested(@"{\"a\":", @"}", 100000, @"", @""), &error));
+    KTAssertNotNil(error);
+    error = nil;
+    KTAssertNil(ParseOnSmallStack(@"application/x-plist",
+                                  Nested(@"<array>", @"</array>", 100000, @"<?xml version=\"1.0\"?><plist version=\"1.0\">", @"</plist>"),
+                                  &error));
+    KTAssertNotNil(error);
+
+    // A binary plist whose array contains itself.
+    unsigned char cyclic[] = { 'b', 'p', 'l', 'i', 's', 't', '0', '0', 0xA1, 0x00, 0x08,
+        0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10 };
+    error = nil;
+    KTAssertNil(ParseOnSmallStack(@"application/x-plist", [NSData dataWithBytes:cyclic length:sizeof cyclic], &error));
+    KTAssertNotNil(error);
+
+    // Brackets inside strings do not count; reasonable nesting still parses.
+    NSString *json = @"{\"a\":\"[[[[[[[[[[[[[[[[[[[[\\\"[[[[\",\"b\":[[[[[[[[[[1]]]]]]]]]]}";
+    id parsed = ParseOnSmallStack(@"application/json", [json dataUsingEncoding:NSUTF8StringEncoding], &error);
+    KTAssertEqualObjects(parsed[@"a"], @"[[[[[[[[[[[[[[[[[[[[\"[[[[");
+    parsed = ParseOnSmallStack(@"application/json", Nested(@"[", @"]", 100, @"", @""), &error);
+    KTAssertNotNil(parsed);
+    parsed = ParseOnSmallStack(@"application/x-plist",
+                               Nested(@"<array>", @"</array>", 50, @"<?xml version=\"1.0\"?><plist version=\"1.0\">", @"</plist>"),
+                               &error);
+    KTAssertNotNil(parsed);
+}
+
 KAMO_TEST(RequestEmptyOrUnknownBody) {
     KamoRequest *r = Req(@"POST", @"/", @{ @"Content-Type": @"application/json" }, nil);
     KTAssertNil(r.parsedBody);
