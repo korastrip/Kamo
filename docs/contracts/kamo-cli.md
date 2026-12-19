@@ -61,7 +61,7 @@ through the environment: `FORCE_COLOR=1` or `NO_COLOR=1`, `KAMO_VERBOSITY`
 
 ## Project
 
-### `kamo new [<name>] [--kamo-path <dir>] [--kamo-ref <ref>] [--git|--no-git] [--migrate|--no-migrate] [--force]`
+### `kamo new [<name>] [--kamo-path <dir>] [--kamo-ref <ref>] [--git|--no-git] [--migrate|--no-migrate] [-f|--force]`
 
 Creates `<name>/` (a path is accepted; its last component names the app, the
 CMake project and the executable: a letter, then letters, digits, `_` or `-`).
@@ -72,7 +72,12 @@ On a terminal (`-n` turns this off) it shows the kamo logo and asks, for what
 the flags do not already answer:
 
 1. "What is the name of your application?" when `<name>` is missing
-   (validated as above). Without a terminal a missing name is a usage error (2).
+   (validated as above). Without a terminal (or with `-n`) a missing name is
+   a usage error (2): `ERROR  The application name is missing (it is only
+   asked for on a terminal, without -n).`, then `Usage: kamo new <name>
+   [--kamo-path <dir>] [--kamo-ref <ref>] [--git|--no-git]
+   [--migrate|--no-migrate] [-f|--force]` and ``See `kamo new --help` for
+   details.`` (two names: `kamo new takes one application name.`, same lines).
 2. "<name> is not empty. Create the application in it anyway?" (default no)
    instead of failing when the directory is not empty and `--force` is absent.
 3. "Initialize a git repository?" (default yes; only when `git` is in PATH).

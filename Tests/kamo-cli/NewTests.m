@@ -88,6 +88,10 @@ KAMO_TEST(NewValidatesArguments) {
     KTAssertEqual(([run kamo:@[@"new", @"blog", @"--kamo-path", dir]]), 2);
     KTAssertContains(run.errors, @"is not a Kamo checkout");
     KTAssertEqual(([run kamo:@[@"new"]]), 2);
+    KTAssertContains(run.errors, @"Usage: kamo new <name> [--kamo-path <dir>] [--kamo-ref <ref>] [--git|--no-git] "
+                                 @"[--migrate|--no-migrate] [-f|--force]");
+    KTAssertEqual(([run kamo:@[@"new", @"a", @"b"]]), 2);
+    KTAssertContains(run.errors, @"kamo new takes one application name.");
     KTAssertNil(KamoCLITestRead(dir, @"blog/main.m"));
 }
 

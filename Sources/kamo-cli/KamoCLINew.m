@@ -178,17 +178,25 @@ static BOOL MigrateNewApp(KamoCLIContext *context, NSString *target) {
     return ok;
 }
 
+static NSString *const NewOptionsUsage =
+    @"[--kamo-path <dir>] [--kamo-ref <ref>] [--git|--no-git] [--migrate|--no-migrate] [-f|--force]";
+
+static NSString *NewUsageError(NSString *problem) {
+    return [NSString stringWithFormat:@"%@\nUsage: kamo new <name> %@\nSee `kamo new --help` for details.",
+                                      problem, NewOptionsUsage];
+}
+
 static int NewCommand(KamoCLIContext *context, KamoCLIArguments *arguments) {
     KamoTerminal *t = context.terminal;
     if (arguments.positional.count > 1) {
-        [t error:@"Usage: kamo new <name> [--kamo-path <dir>] [--kamo-ref <ref>] [--force]"];
+        [t error:NewUsageError(@"kamo new takes one application name.")];
         return 2;
     }
     NSString *given = arguments.positional.firstObject;
     if (t.interactive) PrintLogo(t);
     if (!given) {
         if (!t.interactive) {
-            [t error:@"Usage: kamo new <name> [--kamo-path <dir>] [--kamo-ref <ref>] [--force]"];
+            [t error:NewUsageError(@"The application name is missing (it is only asked for on a terminal, without -n).")];
             return 2;
         }
         given = [t text:@"What is the name of your application?"
@@ -393,7 +401,7 @@ NSArray<KamoCLICommand *> *KamoCLIProjectCommands(void) {
     newCommand.name = @"new";
     newCommand.group = @"Project";
     newCommand.summary = @"Create a new application";
-    newCommand.usage = @"[<name>] [--kamo-path <dir>] [--kamo-ref <ref>] [--git] [--migrate] [--force]";
+    newCommand.usage = [@"[<name>] " stringByAppendingString:NewOptionsUsage];
     newCommand.details = @"Creates <name>/ with routes, middleware, a controller, views, a KamoHTML page, a users\n"
                   @"migration, .env with a fresh APP_KEY, a Dockerfile and a Caddyfile. <name> may be a path;\n"
                   @"its last component names the app and its executable.\n\n"
