@@ -3,7 +3,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// A file received in a multipart/form-data body. `filename` is the client's
-/// name reduced to its last path component (never contains "/" or "\\").
+/// name reduced to its last path component (never contains "/" or "\\"),
+/// cut at a NUL, without control characters; "." and ".." become "".
 @interface KamoUploadedFile : NSObject
 @property (nonatomic, copy, readonly) NSString *fieldName;
 @property (nonatomic, copy, readonly, nullable) NSString *filename;
@@ -17,7 +18,8 @@ NS_ASSUME_NONNULL_BEGIN
                          filename:(nullable NSString *)filename
                       contentType:(nullable NSString *)contentType
                              data:(NSData *)data;
-/// Writes the file to `path`, creating intermediate directories.
+/// Writes the file to `path`, creating intermediate directories. NO with an
+/// error (never an exception) for a path containing NUL.
 - (BOOL)moveToPath:(NSString *)path error:(NSError **)error;
 @end
 
@@ -44,6 +46,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, readonly) NSString *target;
 /// Percent-decoded path without the query string. Always starts with "/".
 @property (nonatomic, copy, readonly) NSString *path;
+/// The path as received, still percent-encoded, without the query string.
+/// Always starts with "/". The router splits it on "/" before decoding each
+/// segment, so a param can hold an encoded slash ("/files/a%2Fb"). Log this
+/// one: a decoded path may contain a newline.
+@property (nonatomic, copy, readonly) NSString *rawPath;
 /// Raw query string without the leading "?" (empty string if none).
 @property (nonatomic, copy, readonly) NSString *queryString;
 /// "HTTP/1.1" or "HTTP/1.0".
@@ -107,6 +114,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Value from -all. Supports dotted key paths: "user.email".
 - (nullable id)input:(NSString *)key;
 - (nullable id)input:(NSString *)key default:(nullable id)defaultValue;
+/// Both accept dotted paths ("user.email", "items.0"), like -input:.
 - (NSDictionary<NSString *, id> *)only:(NSArray<NSString *> *)keys;
 - (NSDictionary<NSString *, id> *)except:(NSArray<NSString *> *)keys;
 

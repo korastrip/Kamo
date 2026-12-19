@@ -5,6 +5,22 @@
 
 #pragma mark - KamoUploadedFile
 
+// A NUL ends the name, as the file system would read it ("evil.php\0.jpg" is
+// "evil.php", so an extension check sees php); other control characters are
+// dropped; "." and ".." are no names.
+static NSString *KamoCleanUploadFilename(NSString *filename) {
+    NSRange nul = [filename rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]];
+    if (nul.location != NSNotFound) filename = [filename substringToIndex:nul.location];
+    NSMutableString *clean = [NSMutableString stringWithCapacity:filename.length];
+    for (NSUInteger i = 0; i < filename.length; i++) {
+        unichar c = [filename characterAtIndex:i];
+        if (c < 0x20 || c == 0x7F) continue;
+        [clean appendFormat:@"%C", c];
+    }
+    if ([clean isEqualToString:@"."] || [clean isEqualToString:@".."]) return @"";
+    return clean;
+}
+
 @implementation KamoUploadedFile
 
 - (instancetype)initWithFieldName:(NSString *)fieldName
@@ -17,6 +33,7 @@
             NSRange slash = [filename rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\"]
                                                       options:NSBackwardsSearch];
             if (slash.location != NSNotFound) filename = [filename substringFromIndex:slash.location + 1];
+            filename = KamoCleanUploadFilename(filename);
         }
         _filename = [filename copy];
         _contentType = [contentType copy];
@@ -34,6 +51,13 @@
 }
 
 - (BOOL)moveToPath:(NSString *)path error:(NSError **)error {
+    if ([path rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) {
+        if (error) {
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteInvalidFileNameError
+                                     userInfo:@{NSLocalizedDescriptionKey: @"The path contains a NUL character."}];
+        }
+        return NO;
+    }
     NSString *dir = [path stringByDeletingLastPathComponent];
     if (dir.length > 0 &&
         ![[NSFileManager defaultManager] createDirectoryAtPath:dir
@@ -221,6 +245,7 @@ static int KamoCompareAcceptMatch(KamoAcceptMatch a, KamoAcceptMatch b) {
     NSString *path = KamoPercentDecode(rawPath, NO);
     if (![path hasPrefix:@"/"]) path = [@"/" stringByAppendingString:path];
     _path = [path copy];
+    _rawPath = [rawPath hasPrefix:@"/"] ? [rawPath copy] : [@"/" stringByAppendingString:rawPath];
 }
 
 #pragma mark Headers
@@ -442,9 +467,41 @@ static id KamoValueAtKeyPath(id root, NSString *keyPath) {
     return [out copy];
 }
 
+// Removes the value at `segments` from `container`, copying the containers on
+// the way down so the parsed body itself is never mutated.
+static id KamoRemovingKeyPath(id container, NSArray<NSString *> *segments, NSUInteger index) {
+    NSString *segment = segments[index];
+    BOOL last = index + 1 == segments.count;
+    if ([container isKindOfClass:[NSDictionary class]]) {
+        id child = container[segment];
+        if (child == nil) return container;
+        NSMutableDictionary *copy = [container mutableCopy];
+        if (last) [copy removeObjectForKey:segment];
+        else copy[segment] = KamoRemovingKeyPath(child, segments, index + 1);
+        return copy;
+    }
+    if ([container isKindOfClass:[NSArray class]]) {
+        BOOL numeric = segment.length > 0 &&
+            [segment rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location == NSNotFound;
+        NSInteger position = segment.integerValue;
+        if (!numeric || position < 0 || position >= (NSInteger)[container count]) return container;
+        NSMutableArray *copy = [container mutableCopy];
+        if (last) [copy removeObjectAtIndex:(NSUInteger)position];
+        else copy[(NSUInteger)position] = KamoRemovingKeyPath(copy[(NSUInteger)position], segments, index + 1);
+        return copy;
+    }
+    return container;
+}
+
 - (NSDictionary<NSString *, id> *)except:(NSArray<NSString *> *)keys {
     NSMutableDictionary *all = [self.all mutableCopy];
-    [all removeObjectsForKeys:keys];
+    for (NSString *key in keys) {
+        if (all[key] != nil || [key rangeOfString:@"."].location == NSNotFound) {
+            [all removeObjectForKey:key];
+        } else {
+            all = [KamoRemovingKeyPath(all, [key componentsSeparatedByString:@"."], 0) mutableCopy];
+        }
+    }
     return [all copy];
 }
 

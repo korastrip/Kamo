@@ -50,7 +50,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// NSString or id<KamoRenderable>.
 - (void)html:(id)html;
 /// NSJSONSerialization of `object` after converting KamoJSONRepresentable values
-/// (recursively inside collections) and NSDate to ISO-8601 strings.
+/// (recursively inside collections) and NSDate to ISO-8601 strings. Slashes are
+/// not escaped. A Content-Type already set to a JSON media type
+/// (application/json or any "+json" type) is kept.
 - (void)json:(id)object;
 /// XML property list, Content-Type application/x-plist.
 - (void)plist:(id)object;
@@ -64,7 +66,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 302 Found unless a 3xx status was already set.
 - (void)redirect:(NSString *)location;
 - (void)redirect:(NSString *)location status:(NSInteger)statusCode;
-/// Redirects to the Referer header, or to `fallback` if there is none.
+/// Redirects to the Referer header when it points to this host (same Host
+/// header, or a path), otherwise to `fallback` ("/" when empty), so a
+/// crafted Referer cannot bounce the user to another site.
 - (void)back:(NSString *)fallback;
 /// Streams a file with a Content-Type guessed from its extension.
 - (void)file:(NSString *)path;

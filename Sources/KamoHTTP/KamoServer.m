@@ -292,7 +292,9 @@ static NSString *KamoAddressString(const struct sockaddr *addr, socklen_t length
     }
 
     NSString *connectionHeader = [response headerValue:@"Connection"];
-    BOOL keepAlive = request.keepAlive && !_stopping && !_eof &&
+    // After the client's EOF, requests it already pipelined are still
+    // answered; the connection closes once they are drained.
+    BOOL keepAlive = request.keepAlive && !_stopping && (!_eof || _parser.hasPartialRequest) &&
                      !(connectionHeader && [connectionHeader caseInsensitiveCompare:@"close"] == NSOrderedSame);
     BOOL head = [method isEqualToString:@"HEAD"];
 

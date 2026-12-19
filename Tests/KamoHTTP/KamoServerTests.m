@@ -281,6 +281,35 @@ KAMO_TEST(ServerAnswersWhenClientHalfCloses) {
     [server stop];
 }
 
+KAMO_TEST(ServerAnswersPipelinedRequestsAfterHalfClose) {
+    KamoServer *server = StartServer(EchoHandler(), nil);
+    KTClient *client = [[KTClient alloc] initWithPort:server.port];
+    [client send:@"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\nGET /c HTTP/1.1\r\n\r\n"];
+    shutdown(client.fd, SHUT_WR);
+    KTAssertEqualObjects(JSONOf([client readResponse])[@"path"], @"/a");
+    KTAssertEqualObjects(JSONOf([client readResponse])[@"path"], @"/b");
+    KTAssertEqualObjects(JSONOf([client readResponse])[@"path"], @"/c");
+    KTAssertTrue([client waitForCloseWithin:3]);
+    [server stop];
+}
+
+KAMO_TEST(ServerIgnoresBlankLinesBetweenRequests) {
+    KamoServer *server = StartServer(EchoHandler(), ^(KamoServer *s) {
+        s.keepAliveTimeout = 0.3;
+        s.readTimeout = 1;
+    });
+    KTClient *client = [[KTClient alloc] initWithPort:server.port];
+    [client send:@"POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\nhi\r\n"];
+    KTAssertEqualObjects(JSONOf([client readResponse])[@"body"], @"hi");
+    // Idle again: the keep-alive timeout closes it, no unsolicited 408.
+    KTAssertNil([client readResponse]);
+
+    KTClient *second = [[KTClient alloc] initWithPort:server.port];
+    [second send:@"\r\n\r\nGET /after HTTP/1.1\r\n\r\n"];
+    KTAssertEqualObjects(JSONOf([second readResponse])[@"path"], @"/after");
+    [server stop];
+}
+
 KAMO_TEST(ServerAcceptsChunkedUploads) {
     KamoServer *server = StartServer(EchoHandler(), nil);
     KTClient *client = [[KTClient alloc] initWithPort:server.port];

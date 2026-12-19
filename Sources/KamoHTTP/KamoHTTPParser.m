@@ -78,8 +78,10 @@ static NSString *KamoDecodeHeaderBytes(const unsigned char *bytes, NSUInteger le
 }
 
 - (BOOL)hasPartialRequest {
-    return _state == KamoHTTPParserStateHeaders || _state == KamoHTTPParserStateBody ||
-           (_state == KamoHTTPParserStateIdle && _buffer.length > _offset);
+    if (_state == KamoHTTPParserStateHeaders || _state == KamoHTTPParserStateBody) return YES;
+    if (_state != KamoHTTPParserStateIdle || _buffer.length <= _offset) return NO;
+    // Half of a blank line between requests ("\r") is not a request.
+    return !(_buffer.length - _offset == 1 && ((const unsigned char *)_buffer.bytes)[_offset] == '\r');
 }
 
 - (KamoHTTPParserState)fail:(NSInteger)status message:(NSString *)message {
@@ -141,7 +143,12 @@ static NSString *KamoDecodeHeaderBytes(const unsigned char *bytes, NSUInteger le
             [self fail:431 message:@"Request header fields too large"];
             return YES;
         }
-        if (_state == KamoHTTPParserStateIdle) _state = KamoHTTPParserStateHeaders;
+        if (_state == KamoHTTPParserStateIdle) {
+            // A lone "\r" of a blank line is not the start of a request yet.
+            const unsigned char *bytes = (const unsigned char *)_buffer.bytes + _offset;
+            BOOL onlyCR = _buffer.length - _offset == 1 && bytes[0] == '\r';
+            if (!onlyCR) _state = KamoHTTPParserStateHeaders;
+        }
         return NO;
     }
     _headerBytes += consumed;
@@ -157,8 +164,11 @@ static NSString *KamoDecodeHeaderBytes(const unsigned char *bytes, NSUInteger le
 
     if (_method == nil) {
         // Robustness (RFC 9112 2.2): ignore empty lines before the request line.
+        // They do not start a request: stay idle (keep-alive, not the read
+        // timeout) and do not count them against the header size.
         if (length == 0) {
-            _state = KamoHTTPParserStateHeaders;
+            _state = KamoHTTPParserStateIdle;
+            _headerBytes = 0;
             return YES;
         }
         _state = KamoHTTPParserStateHeaders;

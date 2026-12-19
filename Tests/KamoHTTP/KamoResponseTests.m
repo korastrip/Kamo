@@ -1,5 +1,6 @@
 #import "KamoTest.h"
 #import <KamoHTTP/KamoHTTP.h>
+#import <KamoHTTP/KamoHTTPInternal.h>
 
 @interface KTModel : NSObject <KamoJSONRepresentable>
 @property (nonatomic) NSInteger identifier;
@@ -189,6 +190,56 @@ KAMO_TEST(ResponseRedirects) {
     KamoResponse *fallback = [KamoResponse new];
     [fallback back:@"/home"];
     KTAssertEqualObjects([fallback headerValue:@"Location"], @"/home");
+}
+
+static NSString *BackLocation(NSString *referer, NSString *host, NSString *fallback) {
+    NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+    if (referer) headers[@"Referer"] = referer;
+    if (host) headers[@"Host"] = host;
+    KamoResponse *res = [KamoResponse new];
+    res.request = [[KamoRequest alloc] initWithMethod:@"POST" target:@"/" headers:headers body:nil];
+    [res back:fallback];
+    return [res headerValue:@"Location"];
+}
+
+KAMO_TEST(ResponseBackOnlyFollowsSameOriginReferer) {
+    KTAssertEqualObjects(BackLocation(@"http://app.test:3333/posts?page=2", @"app.test:3333", @"/home"), @"http://app.test:3333/posts?page=2");
+    KTAssertEqualObjects(BackLocation(@"https://APP.test/form", @"app.test", @"/home"), @"https://APP.test/form");
+    KTAssertEqualObjects(BackLocation(@"http://app.test/form", @"app.test:80", @"/home"), @"http://app.test/form");
+    KTAssertEqualObjects(BackLocation(@"https://evil.test/phish", @"app.test", @"/home"), @"/home");
+    KTAssertEqualObjects(BackLocation(@"http://app.test.evil.test/", @"app.test", @"/home"), @"/home");
+    KTAssertEqualObjects(BackLocation(@"http://app.test@evil.test/", @"app.test", @"/home"), @"/home");
+    KTAssertEqualObjects(BackLocation(@"http://app.test:4000/", @"app.test:3333", @"/home"), @"/home");
+    KTAssertEqualObjects(BackLocation(@"//evil.test/x", @"app.test", @"/home"), @"/home");
+    KTAssertEqualObjects(BackLocation(@"/\\evil.test/x", @"app.test", @"/home"), @"/home");
+    KTAssertEqualObjects(BackLocation(@"javascript:alert(1)", @"app.test", @"/home"), @"/home");
+    KTAssertEqualObjects(BackLocation(@"https://app.test/form", nil, @"/home"), @"/home");
+    KTAssertEqualObjects(BackLocation(@"https://evil.test/", @"app.test", @""), @"/");
+}
+
+KAMO_TEST(ResponseJSONKeepsJSONContentType) {
+    KamoResponse *res = [[KamoResponse new] header:@"Content-Type" value:@"application/vnd.api+json"];
+    [res json:@{ @"a": @1 }];
+    KTAssertEqualObjects([res headerValue:@"Content-Type"], @"application/vnd.api+json");
+    KamoResponse *problem = [[KamoResponse new] header:@"Content-Type" value:@"application/problem+json; charset=utf-8"];
+    [problem json:@{ @"a": @1 }];
+    KTAssertEqualObjects([problem headerValue:@"Content-Type"], @"application/problem+json; charset=utf-8");
+    KamoResponse *plain = [[KamoResponse new] header:@"Content-Type" value:@"application/json"];
+    [plain json:@1];
+    KTAssertEqualObjects([plain headerValue:@"Content-Type"], @"application/json");
+    KamoResponse *html = [[KamoResponse new] type:@"html"];
+    [html json:@1];
+    KTAssertEqualObjects([html headerValue:@"Content-Type"], @"application/json; charset=utf-8");
+}
+
+KAMO_TEST(ResponseJSONDoesNotEscapeSlashes) {
+    KamoResponse *res = [KamoResponse new];
+    [res json:@{ @"url": @"/posts/1", @"path": @"a\\/b" }];
+    KTAssertContains(BodyString(res), @"\"/posts/1\"");
+    KTAssertEqualObjects(BodyJSON(res)[@"path"], @"a\\/b");
+    NSData *escaped = [@"{\"a\":\"\\/x\\\\/y\"}" dataUsingEncoding:NSUTF8StringEncoding];
+    NSString *unescaped = [[NSString alloc] initWithData:KamoJSONUnescapeSlashes(escaped) encoding:NSUTF8StringEncoding];
+    KTAssertEqualObjects(unescaped, @"{\"a\":\"/x\\\\/y\"}");
 }
 
 KAMO_TEST(ResponseFilesAndDownloads) {

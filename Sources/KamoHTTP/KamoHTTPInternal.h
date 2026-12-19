@@ -11,6 +11,11 @@ void KamoCurrentHTTPDate(int64_t now, char out[_Nonnull 29]);
 /// itself when there is nothing to escape. Shared by KamoHTML and KamoView.
 NSString *KamoEscapeHTMLText(NSString *string);
 
+/// Removes the backslash NSJSONSerialization puts before "/" ("\/" -> "/")
+/// where it cannot be told not to (GNUstep). Returns `json` itself when there
+/// is none.
+NSData *KamoJSONUnescapeSlashes(NSData *json);
+
 /// Use for a block literal given to an ARC method or function that may retain
 /// it. On GNUstep, libobjc2's objc_retain copies a stack block and returns the
 /// copy, but clang's optimized ARC code releases the original pointer, so the

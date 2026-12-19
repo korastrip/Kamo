@@ -92,6 +92,28 @@ static id KamoPlistSafe(id value, NSUInteger depth) {
     return [value description];
 }
 
+NSData *KamoJSONUnescapeSlashes(NSData *json) {
+    const char *bytes = json.bytes;
+    NSUInteger length = json.length;
+    NSUInteger first = 0;
+    while (first + 1 < length && !(bytes[first] == '\\' && bytes[first + 1] == '/')) first++;
+    if (first + 1 >= length) return json;
+    NSMutableData *out = [NSMutableData dataWithLength:length];
+    char *dst = out.mutableBytes;
+    NSUInteger n = 0;
+    for (NSUInteger i = 0; i < length; i++) {
+        if (bytes[i] == '\\' && i + 1 < length) {
+            // An escape is two bytes; only "\/" loses its backslash, so "\\/" stays intact.
+            if (bytes[i + 1] != '/') dst[n++] = bytes[i];
+            dst[n++] = bytes[++i];
+        } else {
+            dst[n++] = bytes[i];
+        }
+    }
+    out.length = n;
+    return out;
+}
+
 static NSData *KamoJSONData(id object) {
     id safe = KamoJSONSafe(object, 0);
     NSJSONWritingOptions options = 0;
@@ -101,7 +123,19 @@ static NSData *KamoJSONData(id object) {
     // Wrapping in an array lets top-level scalars through on every platform.
     NSData *wrapped = [NSJSONSerialization dataWithJSONObject:@[ safe ] options:options error:NULL];
     if (wrapped.length < 2) return [@"null" dataUsingEncoding:NSUTF8StringEncoding];
-    return [wrapped subdataWithRange:NSMakeRange(1, wrapped.length - 2)];
+    NSData *json = [wrapped subdataWithRange:NSMakeRange(1, wrapped.length - 2)];
+#if !defined(__APPLE__)
+    // GNUstep has no WithoutEscapingSlashes and always writes "\/".
+    json = KamoJSONUnescapeSlashes(json);
+#endif
+    return json;
+}
+
+static BOOL KamoIsJSONMediaType(NSString *contentType) {
+    if (contentType == nil) return NO;
+    NSString *media = [[contentType componentsSeparatedByString:@";"].firstObject
+                       stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]].lowercaseString;
+    return [media isEqualToString:@"application/json"] || [media hasSuffix:@"+json"];
 }
 
 #pragma mark - KamoResponse
@@ -222,7 +256,8 @@ static NSData *KamoJSONData(id object) {
 }
 
 - (void)json:(id)object {
-    [self setBodyData:KamoJSONData(object) type:KamoJSONType];
+    BOOL keepType = KamoIsJSONMediaType([self headerValue:@"Content-Type"]);
+    [self setBodyData:KamoJSONData(object) type:keepType ? nil : KamoJSONType];
 }
 
 - (void)writePlist:(id)object format:(NSPropertyListFormat)format {
@@ -268,9 +303,49 @@ static NSData *KamoJSONData(id object) {
     _hasContent = YES;
 }
 
+// "host[:port]" of an http(s) URL, lowercased; nil for anything else or with userinfo.
+static NSString *KamoURLAuthority(NSString *url) {
+    NSRange separator = [url rangeOfString:@"://"];
+    if (separator.location == NSNotFound) return nil;
+    NSString *scheme = [url substringToIndex:separator.location].lowercaseString;
+    if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return nil;
+    NSString *rest = [url substringFromIndex:NSMaxRange(separator)];
+    NSRange end = [rest rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"/?#\\"]];
+    NSString *authority = end.location == NSNotFound ? rest : [rest substringToIndex:end.location];
+    if (authority.length == 0 || [authority rangeOfString:@"@"].location != NSNotFound) return nil;
+    authority = authority.lowercaseString;
+    NSString *defaultPort = [scheme isEqualToString:@"https"] ? @":443" : @":80";
+    if ([authority hasSuffix:defaultPort]) authority = [authority substringToIndex:authority.length - defaultPort.length];
+    return authority;
+}
+
+static BOOL KamoIsSameOriginReferer(NSString *referer, NSString *host) {
+    if (referer.length == 0) return NO;
+    if ([referer hasPrefix:@"/"]) {
+        // "//evil.example" and "/\evil.example" are protocol-relative for browsers.
+        if (referer.length == 1) return YES;
+        unichar second = [referer characterAtIndex:1];
+        return second != '/' && second != '\\';
+    }
+    NSString *authority = KamoURLAuthority(referer);
+    if (authority == nil || host.length == 0) return NO;
+    NSString *expected = host.lowercaseString;
+    if ([expected isEqualToString:authority]) return YES;
+    for (NSString *port in @[ @":80", @":443" ]) {
+        if ([expected hasSuffix:port] && [[expected substringToIndex:expected.length - port.length] isEqualToString:authority]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 - (void)back:(NSString *)fallback {
     NSString *referer = [self.request header:@"referer"];
-    [self redirect:referer.length ? referer : fallback];
+    if (KamoIsSameOriginReferer(referer, self.request.host)) {
+        [self redirect:referer];
+    } else {
+        [self redirect:fallback.length ? fallback : @"/"];
+    }
 }
 
 - (void)file:(NSString *)path {

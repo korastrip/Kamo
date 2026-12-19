@@ -27,6 +27,7 @@ KamoRequest *req = [[KamoRequest alloc] initWithMethod:@"POST"
                                                   body:data];
 req.method;        // "POST" (uppercased, writable for method spoofing)
 req.path;          // "/posts", percent-decoded, always starts with "/"
+req.rawPath;       // as received ("/files/a%2Fb"): what routing and logs use
 req.queryString;   // "draft=1"
 req.query;         // @{ @"draft": @"1" }
 [req header:@"content-type"];  // case-insensitive
@@ -67,7 +68,7 @@ never throws.
 [req input:@"user.email"];         // dotted paths, array indices: "items.0.name"
 [req input:@"page" default:@"1"];
 [req only:@[ @"title", @"body" ]];
-[req except:@[ @"_csrf" ]];
+[req except:@[ @"_csrf", @"user.password" ]];   // dotted keys, like only:
 [req cookie:@"sid"];               // values are percent-decoded
 
 KamoUploadedFile *avatar = [req file:@"avatar"];
@@ -118,7 +119,10 @@ weak-table locks on every request.
 - `NSSet` becomes an array.
 - Keys that are not strings are converted with `-description`.
 
-It never raises, and it accepts top-level scalars. Never compare raw JSON
+It never raises, and it accepts top-level scalars. Slashes are not escaped
+(`"/posts"`, also on GNUstep). A JSON `Content-Type` set before `json:`
+(`application/json` or `+json`, e.g. `application/problem+json`) is kept;
+any other is replaced by `application/json; charset=utf-8`. Never compare raw JSON
 strings in tests: GNUstep writes `{"a": 1}`, Apple writes `{"a":1}`.
 
 `plist:` (XML) and `binaryPlist:` both set `application/x-plist`. `NSNull`
@@ -128,7 +132,7 @@ Other helpers:
 
 - `text:`, `html:` and `type:`. `type:` accepts the shortcuts `json`, `html`, `text` and `plist`, or a file extension such as `css`.
 - `redirect:` sends 302 unless a 3xx status is already set. `redirect:status:` takes an explicit status.
-- `back:` redirects to the Referer header, or to the fallback.
+- `back:` redirects to the Referer only when it is same-origin: a relative path (not `//...`), or an http(s) URL whose host and port match the request's `Host` header (default ports ignored, no userinfo). Otherwise it goes to the fallback, or `/` when the fallback is empty.
 - `file:` streams the file with a MIME type guessed from its extension. It answers 404 if the path is missing or is a directory.
 - `download:filename:` adds `Content-Disposition: attachment` with ASCII and RFC 5987 filenames.
 - `noContent`, `notFound:`, `badRequest:`, `unauthorized:`, `forbidden:` and `unprocessableEntity:`.

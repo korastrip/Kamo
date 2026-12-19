@@ -103,7 +103,8 @@ KAMO_TEST(HTTPJSONBodyWithoutAcceptGets422) {
 KAMO_TEST(HTTPFormsRedirectBackWithFlash) {
     KamoApplication *app = KTApp(YES);
     KamoResponse *response = [app handleRequest:KTRequest(@"POST", @"/signup",
-        @{@"Content-Type": KTForm, @"Accept": @"text/html", @"Referer": @"http://localhost/register"},
+        @{@"Content-Type": KTForm, @"Accept": @"text/html", @"Host": @"localhost",
+          @"Referer": @"http://localhost/register"},
         @"email=bad&password=short&password_confirmation=short&age=30&_csrf=tok"
         @"&address[city]=Lyon&address[password_hint]=x&tags[]=a&tags[]=b")];
     KTAssertEqual(response.statusCode, 302);

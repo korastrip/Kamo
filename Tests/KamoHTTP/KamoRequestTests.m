@@ -108,6 +108,14 @@ KAMO_TEST(RequestParsesJSONBody) {
     KTAssertEqualObjects(except, (@{ @"a": @"q", @"b": @2 }));
 }
 
+KAMO_TEST(RequestExceptAcceptsDottedKeys) {
+    KamoRequest *r = Req(@"POST", @"/", @{ @"Content-Type": @"application/json" },
+                         @"{\"user\":{\"email\":\"x@y.z\",\"name\":\"n\"},\"list\":[{\"n\":1},{\"n\":2}],\"a.b\":1}");
+    NSDictionary *except = [r except:@[ @"user.email", @"list.0", @"a.b", @"nope.deeper" ]];
+    KTAssertEqualObjects(except, (@{ @"user": @{ @"name": @"n" }, @"list": @[ @{ @"n": @2 } ] }));
+    KTAssertEqualObjects([r input:@"user.email"], @"x@y.z");
+}
+
 KAMO_TEST(RequestVendorJSONAndFragments) {
     KamoRequest *r = Req(@"POST", @"/", @{ @"Content-Type": @"application/vnd.api+json" }, @"[1,2]");
     KTAssertEqualObjects(r.parsedBody, (@[ @1, @2 ]));
@@ -170,6 +178,28 @@ static NSData *MultipartBody(NSString *boundary, NSArray<NSArray *> *parts) {
     }
     [data appendData:[[NSString stringWithFormat:@"--%@--\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
     return data;
+}
+
+KAMO_TEST(RequestUploadFilenamesHaveNoControlCharacters) {
+    NSData *body = MultipartBody(@"XyZ", @[
+        @[ @"Content-Disposition: form-data; name=\"a\"; filename*=UTF-8''evil.php%00.jpg", @"x" ],
+        @[ @"Content-Disposition: form-data; name=\"b\"; filename*=UTF-8''re%0Aport%7F.txt", @"x" ],
+        @[ @"Content-Disposition: form-data; name=\"c\"; filename=\"..\"", @"x" ],
+    ]);
+    KamoRequest *r = Req(@"POST", @"/", @{ @"Content-Type": @"multipart/form-data; boundary=XyZ" }, body);
+    KTAssertEqualObjects([r file:@"a"].filename, @"evil.php");
+    KTAssertEqualObjects([r file:@"a"].extensionName, @"php");
+    KTAssertEqualObjects([r file:@"b"].filename, @"report.txt");
+    KamoUploadedFile *dots = [r file:@"c"];
+    KTAssertTrue(dots == nil || [dots.filename isEqualToString:@""]);
+
+    KamoUploadedFile *file = [[KamoUploadedFile alloc] initWithFieldName:@"f" filename:@"a.txt" contentType:nil
+                                                                    data:[NSData dataWithBytes:"x" length:1]];
+    NSString *dir = KamoTestTemporaryDirectory();
+    NSString *bad = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"a%C.jpg", (unichar)0]];
+    NSError *error = nil;
+    KTAssertFalse([file moveToPath:bad error:&error]);
+    KTAssertNotNil(error);
 }
 
 KAMO_TEST(RequestParsesMultipartFieldsAndFiles) {
