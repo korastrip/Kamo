@@ -42,19 +42,25 @@ AAD/MAC, so a value made for one purpose never verifies for another.
 #import <KamoSecurity/KamoSecurity.h>
 
 void KamoRegisterMiddleware(KamoApplication *app) {
-    [app use:[KamoShieldMiddleware middleware]];          // security headers
+    [app use:[KamoShieldMiddleware middleware]];          // security headers (before static files)
+    [app use:[KamoStaticFilesMiddleware middlewareForApplication:app]];
     [app use:[KamoSessionMiddleware middleware]];         // ctx.session (SESSION_DRIVER)
     [app use:[KamoCSRFMiddleware middleware]];            // needs the session
     [app use:[KamoAuthMiddleware middlewareWithProvider:UserProvider()]]; // ctx.auth, silent
 
     [app registerMiddleware:[KamoRequireAuthMiddleware middleware] named:@"auth"];   // -> /login
     [app registerMiddleware:[KamoGuestMiddleware middleware] named:@"guest"];        // -> /
+    [app registerMiddleware:[KamoLimiter define:@"api" block:^KamoLimiter *(KamoContext *ctx) {
+        return [[KamoLimiter allowRequests:60] every:60];
+    }] named:@"throttle"];                                                           // 429 past 60/min per IP
 }
 ```
 
 Constraints: session before CSRF and auth; auth (global) before the named
-`auth`/`guest` middleware. CSRF and Auth work without a session only for
-bearer-token requests.
+`auth`/`guest` middleware (and before a throttle whose key uses
+`ctx.auth.user`). CSRF and Auth work without a session only for
+bearer-token requests. Shield goes before the static files middleware, which
+answers without calling `next()`: files in `public/` then get the headers too.
 
 ## Crypto (`KamoCrypto.h`)
 
@@ -78,7 +84,9 @@ NSString *value  = [enc unsign:signed_ purpose:@"unsubscribe"];   // nil if tamp
 ## Password hashing (`KamoHash.h`)
 
 PBKDF2-HMAC-SHA256, format `$pbkdf2-sha256$i=600000$<salt>$<hash>` (base64url,
-16-byte salt, 32-byte hash). Cost from `HASH_ITERATIONS`, default 600000.
+16-byte salt, 32-byte hash). Cost from `HASH_ITERATIONS`, default 600000,
+clamped to `KamoHashMaxIterations` (10000000, with a warning): `verify` refuses
+a hash claiming more, so a tampered hash cannot pin a CPU.
 
 ```objc
 KamoHash *hasher = [KamoHash sharedHasher];
@@ -91,8 +99,10 @@ BOOL old    = [hasher needsRehash:h];
 ## Sessions (`KamoSession.h`, `KamoSessionStore.h`, `KamoSessionMiddleware.h`)
 
 `SESSION_DRIVER`: `cookie` (default: whole session AES-256-GCM encrypted in the
-cookie, max ~4 KB), `memory` (in-process, TTL) or `file` (`SESSION_FILE_PATH`,
-default `tmp/sessions`). Cookie `kamo_session`: HttpOnly, SameSite=Lax, Secure in
+cookie, max ~4 KB), `memory` (in-process, TTL, at most `maxSessions` = 100000:
+past that, expired sessions and then those closest to expiring are dropped) or
+`file` (`SESSION_FILE_PATH`, default `tmp/sessions`, one file per session,
+expired files removed on read and by `purgeExpiredSessions`). Cookie `kamo_session`: HttpOnly, SameSite=Lax, Secure in
 production (`SESSION_COOKIE_SECURE`), Max-Age `SESSION_MAX_AGE` (7200 s).
 Server-side stores get a signed session id in the cookie.
 
@@ -139,7 +149,17 @@ Behaviour worth knowing: a session that was only read is not saved again; an
 active one is refreshed once a quarter of `maxAge` has passed. A cookie that is
 forged, expired or points to unknown data starts a fresh session with a new id.
 A session that no longer fits in the cookie makes the request fail with a 500
-and a clear log line, so data is never dropped silently.
+and a clear log line, so data is never dropped silently (flashed old input is
+the one thing dropped first, with a warning).
+
+With the cookie driver the server keeps nothing: logout gives the browser a
+new cookie, but a copy of the old one (stolen, or kept by a proxy) stays valid
+until it expires (`SESSION_MAX_AGE` after its last write). Use the `file` or
+`memory` driver when a logout must end the session everywhere at once.
+
+Every visitor that goes through the CSRF middleware gets a session (it holds
+the token), so with the `file` driver a flood of cookieless requests creates
+files: rate limit public routes and keep `SESSION_MAX_AGE` reasonable.
 
 Custom store: adopt `KamoSessionStore` (`readSession:`, `writeSession:data:maxAge:error:`,
 `destroySession:`, thread-safe) and set `config.store`.
@@ -184,7 +204,10 @@ View locals: `auth` (KamoAuth), `user` (only when logged in).
 Per-session token (session key `_csrf_token`). POST/PUT/PATCH/DELETE must send
 it as the `_csrf` form/JSON field or the `X-CSRF-Token` header; mismatch -> 403
 (raised as KamoHTTPException). Skipped: `exceptPaths` (exact or `/prefix/*`) and
-requests with an `Authorization: Bearer` header.
+requests with an `Authorization: Bearer` header. `exceptPaths` are compared
+with the path as the router sees it: split on `/` before percent-decoding,
+repeated slashes ignored, so `/api%2Fx/account` (one segment `api/x`) is not
+under `/api/*`, while `//api//things` and `/%61pi/things` are.
 
 The token is created on the first request that goes through the middleware,
 so every visitor gets a session cookie once CSRF protection is on. It is
@@ -195,6 +218,128 @@ View locals: `csrfToken` (NSString) and `csrfField` (KamoCSRFField, a
 KamoRenderable rendering `<input type="hidden" name="_csrf" value="...">` with
 the middleware's `fieldName`, so `{{ csrfField }}` prints it raw).
 `KamoCSRFToken(ctx)` returns the token in code.
+
+## Rate limiting (`KamoLimiter.h`)
+
+Modelled on AdonisJS's `@adonisjs/limiter`: a limiter allows `requests` per
+`duration` seconds for each key and refuses the rest with
+`KamoThrottleException`, a `KamoHTTPException` (429 "Too many requests")
+rendered like any other error (JSON `{"error": {"status": 429, "message":
+"Too many requests", "retryAfter": 42}}` or the HTML error page, per Accept)
+with the headers `Retry-After`, `X-RateLimit-Limit` and
+`X-RateLimit-Remaining: 0`.
+
+```objc
+KamoLimiter *limiter = [[[[KamoLimiter allowRequests:10]   // requests per window
+                          every:60]                        // window, seconds (default 60)
+                         blockFor:15 * 60]                 // optional: refused this long once over
+                        usingKey:@"user_42"];              // optional: default the client IP
+```
+
+| Builder (returns the limiter) | |
+|---|---|
+| `+allowRequests:` | requests per window |
+| `-every:` | window length in seconds, > 0 (raises otherwise) |
+| `-blockFor:` | once a key goes over the limit, it is refused for this many seconds (not extended by further requests) |
+| `-usingKey:` | key for the throttle middleware (default `ctx.request.ip`, see TRUSTED_PROXIES) |
+| `-usingStore:` | a `KamoLimiterStore` (default `KamoLimiter.defaultStore`) |
+| `-named:` | prefix of this limiter's keys in the store (`define:block:` uses its name) |
+| `-limitExceededStatus:message:` | status and message of the exception (default 429, "Too many requests") |
+| `+noLimit` | never refuses; the middleware skips it |
+
+### Throttle middleware
+
+`+[KamoLimiter define:name block:]` (like Adonis's `limiter.define`) returns a
+`KamoThrottleMiddleware`. The block runs for each request and returns the
+limiter, or nil / `[KamoLimiter noLimit]` for none. Counters are namespaced by
+`name`, so two definitions never share a counter for the same IP. Each request
+counts one; while under the limit the response gets `X-RateLimit-Limit` and
+`X-RateLimit-Remaining`. Use it like any middleware: globally (`app use:`, which
+also counts unmatched requests), or by name on routes and groups.
+
+```objc
+[app registerMiddleware:[KamoLimiter define:@"api" block:^KamoLimiter *(KamoContext *ctx) {
+    KamoLimiter *limiter = [[KamoLimiter allowRequests:60] every:60];
+    id<KamoAuthenticatable> user = ctx.auth.user;
+    return user ? [limiter usingKey:[NSString stringWithFormat:@"user_%@", user.identifier]] : limiter;
+}] named:@"throttle"];
+
+[[[router group:^{ ... }] prefix:@"/api"] middleware:@[@"throttle"]];
+[[router post:@"/register" action:@"AuthController#store"] middleware:@[@"throttle"]];
+[app use:[KamoThrottleMiddleware middlewareWithLimiter:[[KamoLimiter allowRequests:300] every:60]]];  // fixed, named "throttle"
+```
+
+### Manual use
+
+Keys are used as given (prefixed with `name` when set); keys longer than 128
+characters are stored as their SHA-256.
+
+| Method | |
+|---|---|
+| `consume:` / `consume:amount:` | counts; raises `KamoThrottleException` when that goes over the limit |
+| `increment:` / `increment:amount:` | counts, never raises; returns the `KamoLimiterResponse` |
+| `decrement:` / `decrement:amount:` | gives requests back (never below 0) |
+| `attempt:block:` | counts one and runs the block unless over the limit (then returns nil) |
+| `penalize:exception:block:` | see below |
+| `block:duration:` | refuses the key for `duration` seconds |
+| `responseForKey:` | the key's state, nil when it has no live counter |
+| `setKey:consumed:` | sets the count, new window |
+| `deleteKey:` | forgets the key |
+
+`KamoLimiterResponse`: `limit`, `consumed`, `remaining` (never below 0),
+`availableIn` (whole seconds until the count resets) and `exceeded`
+(`consumed > limit`).
+
+`penalize:exception:block:` counts failures only (Adonis's `penalize`): when
+the key has no request left it sets `*exception` and returns nil without
+running the block; otherwise it runs the block, and a nil result (or an
+exception, re-raised) counts one failure. The failure that uses the last
+request starts the `blockFor:` period. Success does not reset the count; call
+`deleteKey:` for that. Login brute force, keyed on IP + email so a guesser
+cannot lock the owner out from elsewhere:
+
+```objc
+static KamoLimiter *LoginLimiter(void) {    // 5 failures a minute, then 20 minutes off
+    static KamoLimiter *limiter;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        limiter = [[[[KamoLimiter allowRequests:5] every:60] blockFor:20 * 60] named:@"login"];
+    });
+    return limiter;
+}
+
+- (id)login:(KamoContext *)ctx {
+    NSDictionary *data = [ctx validate:LoginValidator.schema];
+    NSString *key = [NSString stringWithFormat:@"%@_%@", ctx.request.ip, data[@"email"]];
+    KamoThrottleException *tooMany = nil;
+    id user = [LoginLimiter() penalize:key exception:&tooMany block:^id {
+        return [ctx.auth attemptWithUID:data[@"email"] password:data[@"password"]];
+    }];
+    if (tooMany) { /* flash "try again in tooMany.response.availableIn seconds", or @throw tooMany; */ }
+    if (!user) { /* wrong credentials */ }
+    [LoginLimiter() deleteKey:key];
+    ...
+}
+```
+
+`app.errorHandler` receives the `KamoThrottleException` (its `response` has
+the numbers) to render a custom 429; the headers are already set.
+
+### Stores
+
+`KamoLimiterStore` is the protocol (thread-safe, each method atomic):
+`incrementKey:amount:limit:duration:blockDuration:`, `recordForKey:`,
+`setKey:consumed:duration:`, `deleteKey:`, `clear`. The default,
+`KamoMemoryLimiterStore` (`+sharedStore`), keeps counters in the process:
+they are lost on restart and not shared between processes, which fits one
+Kamo process per app. Its memory is bounded: `maxKeys` (default 100000), expired
+keys swept every minute and when full, then the keys closest to expiring
+evicted first (blocked keys expire last, so they stay). Replace the default at
+boot with `KamoLimiter.defaultStore = myStore;`, or per limiter with
+`usingStore:`. There is no SQL store: KamoSecurity does not depend on KamoORM.
+An app that runs several processes behind one proxy can adopt the protocol
+over its own database (one table `key`, `consumed`, `expires_at`, each method
+in a transaction).
 
 ## Shield (`KamoShieldMiddleware.h`)
 

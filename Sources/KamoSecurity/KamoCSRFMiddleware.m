@@ -87,6 +87,19 @@ KAMO_UNAVAILABLE_INIT
     return self;
 }
 
+// The path as the router sees it: split on "/" before decoding, empty
+// segments dropped, and a slash decoded inside a segment kept as %2F. So
+// "/api%2Fx/account" (one segment "api/x" for the router) is not under /api/.
+static NSString *KamoRoutedPath(KamoRequest *request) {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *part in [request.rawPath componentsSeparatedByString:@"/"]) {
+        if (part.length == 0) continue;
+        NSString *decoded = KamoPercentDecode(part, NO) ?: part;
+        [parts addObject:[decoded stringByReplacingOccurrencesOfString:@"/" withString:@"%2F"]];
+    }
+    return [@"/" stringByAppendingString:[parts componentsJoinedByString:@"/"]];
+}
+
 - (BOOL)isExcepted:(NSString *)path {
     for (NSString *pattern in _exceptPaths) {
         if ([pattern hasSuffix:@"*"]) {
@@ -121,7 +134,7 @@ static BOOL KamoHasBearer(KamoRequest *request) {
     NSString *method = request.method;
     BOOL unsafe = [method isEqualToString:@"POST"] || [method isEqualToString:@"PUT"]
         || [method isEqualToString:@"PATCH"] || [method isEqualToString:@"DELETE"];
-    if (unsafe && ![self isExcepted:request.path]) {
+    if (unsafe && ![self isExcepted:KamoRoutedPath(request)]) {
         NSString *expected = [ctx.session get:KamoCSRFSessionKey];
         id submitted = [request header:_headerName];
         if (![submitted length]) {

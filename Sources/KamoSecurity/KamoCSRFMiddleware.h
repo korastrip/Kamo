@@ -32,7 +32,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface KamoCSRFMiddleware : NSObject <KamoMiddleware>
 + (instancetype)middleware;
 /// Paths not checked: exact ("/webhooks/stripe") or prefixes ending in "*"
-/// ("/api/*").
+/// ("/api/*"). Compared with the path as the router splits it (repeated
+/// slashes ignored, an encoded "/" stays inside its segment), so
+/// "/api%2Fx/account" is not under "/api/*".
 @property (nonatomic, copy) NSArray<NSString *> *exceptPaths;
 /// Default @"_csrf".
 @property (nonatomic, copy) NSString *fieldName;

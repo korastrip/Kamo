@@ -53,6 +53,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSUInteger count;
 /// Drops expired sessions (also done periodically on write).
 - (void)purgeExpiredSessions;
+/// Most sessions kept (default 100000). When a new session would go over it,
+/// expired ones are dropped, then the ones closest to expiring, so a flood of
+/// cookieless requests cannot exhaust memory.
+@property (nonatomic) NSUInteger maxSessions;
 @end
 
 /// SESSION_DRIVER=file. One JSON file per session id in `directory`

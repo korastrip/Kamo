@@ -8,3 +8,4 @@
 #import <KamoSecurity/KamoAuthMiddleware.h>
 #import <KamoSecurity/KamoCSRFMiddleware.h>
 #import <KamoSecurity/KamoShieldMiddleware.h>
+#import <KamoSecurity/KamoLimiter.h>

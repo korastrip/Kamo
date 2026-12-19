@@ -70,6 +70,22 @@ KAMO_TEST(CSRFSkipsExceptedPathsAndBearerRequests) {
     KTAssertEqual(KSSend(app, nil, @"POST", @"/posts", @{@"Authorization": @"Basic eDp5"}, nil).statusCode, 403);
 }
 
+KAMO_TEST(CSRFExceptPathsMatchRoutedSegments) {
+    KamoCSRFMiddleware *csrf = [KamoCSRFMiddleware middleware];
+    csrf.exceptPaths = @[@"/api/*", @"/hooks/in"];
+    KamoApplication *app = CSRFApp(csrf);
+    [app.router post:@"/:locale/account/delete" handler:^id(KamoContext *ctx) { return @"deleted"; }];
+    [app.router post:@"/hooks/:name" handler:^id(KamoContext *ctx) { return @"hook"; }];
+    // The router sees one segment "api/x" (an encoded slash), not /api/...:
+    // the exemption must not apply.
+    KTAssertEqual(KSSend(app, nil, @"POST", @"/api%2Fx/account/delete", nil, nil).statusCode, 403);
+    KTAssertEqual(KSSend(app, nil, @"POST", @"/hooks/in%2F", nil, nil).statusCode, 403);
+    // Encoded letters and repeated slashes still match, as they route the same.
+    KTAssertEqualObjects(KSBody(KSSend(app, nil, @"POST", @"/%61pi/things", nil, nil)), @"api");
+    KTAssertEqualObjects(KSBody(KSSend(app, nil, @"POST", @"//api//things", nil, nil)), @"api");
+    KTAssertEqualObjects(KSBody(KSSend(app, nil, @"POST", @"/hooks/in", nil, nil)), @"hook");
+}
+
 KAMO_TEST(CSRFFieldRendersHiddenInput) {
     KamoApplication *app = CSRFApp(nil);
     KSCookieJar *jar = [KSCookieJar new];

@@ -117,14 +117,29 @@ KAMO_UNAVAILABLE_INIT
     NSMutableDictionary<NSString *, KamoMemorySessionEntry *> *_entries;
     NSLock *_lock;
     NSUInteger _writes;
+    NSUInteger _maxSessions;
 }
 
 - (instancetype)init {
     if ((self = [super init])) {
         _entries = [NSMutableDictionary dictionary];
         _lock = [NSLock new];
+        _maxSessions = 100000;
     }
     return self;
+}
+
+- (NSUInteger)maxSessions {
+    [_lock lock];
+    NSUInteger value = _maxSessions;
+    [_lock unlock];
+    return value;
+}
+
+- (void)setMaxSessions:(NSUInteger)maxSessions {
+    [_lock lock];
+    _maxSessions = MAX(maxSessions, (NSUInteger)1);
+    [_lock unlock];
 }
 
 - (NSDictionary *)readSession:(NSString *)sessionId {
@@ -149,11 +164,30 @@ KAMO_UNAVAILABLE_INIT
     entry.json = json;
     entry.expiresAt = [NSDate date].timeIntervalSince1970 + maxAge;
     [_lock lock];
+    if (_entries[sessionId] == nil && _entries.count >= _maxSessions) [self makeRoom];
     _entries[sessionId] = entry;
     BOOL purge = (++_writes % 128) == 0;
     [_lock unlock];
     if (purge) [self purgeExpiredSessions];
     return YES;
+}
+
+// Called with the lock held, when the store is full: drops expired
+// sessions, then a tenth of the sessions, soonest to expire first.
+- (void)makeRoom {
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    NSArray *expired = [_entries keysOfEntriesPassingTest:^BOOL(NSString *key, KamoMemorySessionEntry *entry, BOOL *stop) {
+        return entry.expiresAt <= now;
+    }].allObjects;
+    [_entries removeObjectsForKeys:expired];
+    if (_entries.count < _maxSessions) return;
+    NSArray *keys = [_entries keysSortedByValueUsingComparator:^NSComparisonResult(KamoMemorySessionEntry *a, KamoMemorySessionEntry *b) {
+        if (a.expiresAt < b.expiresAt) return NSOrderedAscending;
+        if (a.expiresAt > b.expiresAt) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    NSUInteger evict = MIN(keys.count, _entries.count - _maxSessions + MAX(_maxSessions / 10, (NSUInteger)1));
+    [_entries removeObjectsForKeys:[keys subarrayWithRange:NSMakeRange(0, evict)]];
 }
 
 - (void)destroySession:(NSString *)sessionId {

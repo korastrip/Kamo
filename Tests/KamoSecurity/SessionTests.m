@@ -117,6 +117,28 @@ KAMO_TEST(MemoryStoreReadWriteExpire) {
     KTAssertEqual(store.count, 1);
 }
 
+KAMO_TEST(MemoryStoreIsBounded) {
+    // Every cookieless visitor gets a session (CSRF token): a flood of them
+    // must not grow the process without limit.
+    KamoMemorySessionStore *store = [KamoMemorySessionStore new];
+    KTAssertEqual(store.maxSessions, 100000);
+    store.maxSessions = 10;
+    NSString *keep = [KamoCrypto randomToken];
+    [store writeSession:keep data:@{@"user": @1} maxAge:3600 error:NULL];
+    NSString *last = nil;
+    for (int i = 0; i < 200; i++) {
+        last = [KamoCrypto randomToken];
+        [store writeSession:last data:@{@"i": @(i)} maxAge:60 error:NULL];
+        KTAssertTrue(store.count <= 10);
+    }
+    // The sessions closest to expiring go first.
+    KTAssertEqualObjects([store readSession:keep][@"user"], @1);
+    KTAssertEqualObjects([store readSession:last][@"i"], @199);
+    // Rewriting an existing session never evicts anything.
+    [store writeSession:keep data:@{@"user": @2} maxAge:3600 error:NULL];
+    KTAssertEqualObjects([store readSession:last][@"i"], @199);
+}
+
 KAMO_TEST(MemoryStoreIsThreadSafe) {
     KamoMemorySessionStore *store = [KamoMemorySessionStore new];
     dispatch_apply(200, dispatch_get_global_queue(0, 0), ^(size_t i) {
