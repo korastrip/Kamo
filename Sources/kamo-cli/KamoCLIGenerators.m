@@ -1,5 +1,6 @@
 #import "KamoCLIGenerators.h"
 #import "KamoCLINames.h"
+#import "KamoCLIReservedNames.h"
 #import "KamoCLITemplates.h"
 
 static NSString *Render(NSString *templateName, NSDictionary<NSString *, NSString *> *values) {
@@ -18,6 +19,22 @@ static BOOL ValidateName(NSString *name, NSString *what, NSError **error) {
     return NO;
 }
 
+// A generated class (or component function) must not reuse a name the
+// frameworks already have: `Comment` is a CoreServices struct on macOS.
+static BOOL ValidateGeneratedName(NSString *generated, NSString *kind, NSError **error) {
+    if (!KamoCLIIsReservedName(generated)) return YES;
+    if (error) {
+        NSString *reason = [generated hasPrefix:@"Kamo"] || [generated hasPrefix:@"NS"]
+            ? [NSString stringWithFormat:@"%@ starts with a prefix reserved for Kamo's and Foundation's own names.", generated]
+            : [NSString stringWithFormat:@"%@ is already used by Foundation, the system headers or Kamo: a %@ with "
+                                         @"this name would not compile or would clash at runtime.", generated, kind];
+        *error = KamoCLIError([NSString stringWithFormat:
+            @"%@\nPick another name, e.g. App%@, or a more specific one (PostComment rather than Comment).",
+            reason, generated]);
+    }
+    return NO;
+}
+
 // "BlogPost" -> "Blog post", for titles in generated pages.
 static NSString *HumanTitle(NSString *name) {
     NSString *sentence = [KamoCLIWords(name) componentsJoinedByString:@" "];
@@ -28,6 +45,7 @@ static NSString *HumanTitle(NSString *name) {
 NSArray<KamoCLIFile *> *KamoCLIControllerFiles(NSString *name, BOOL resource, NSError **error) {
     if (!ValidateName(name, @"controller", error)) return nil;
     NSString *className = KamoCLIControllerName(name);
+    if (!ValidateGeneratedName(className, @"class", error)) return nil;
     NSString *base = KamoCLIStripSuffix(className, @"Controller");
     NSDictionary *values = @{
         @"className": className,
@@ -46,6 +64,7 @@ NSArray<KamoCLIFile *> *KamoCLIControllerFiles(NSString *name, BOOL resource, NS
 NSArray<KamoCLIFile *> *KamoCLIModelFiles(NSString *name, NSError **error) {
     if (!ValidateName(name, @"model", error)) return nil;
     NSString *className = KamoCLIModelName(name);
+    if (!ValidateGeneratedName(className, @"class", error)) return nil;
     NSDictionary *values = @{@"className": className, @"table": KamoCLITableName(className)};
     return @[
         [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Models/%@.h", className]
@@ -70,6 +89,7 @@ NSArray<KamoCLIFile *> *KamoCLIMigrationFiles(NSString *name, NSDate *date, NSEr
 NSArray<KamoCLIFile *> *KamoCLIMiddlewareFiles(NSString *name, NSError **error) {
     if (!ValidateName(name, @"middleware", error)) return nil;
     NSString *className = KamoCLIMiddlewareName(name);
+    if (!ValidateGeneratedName(className, @"class", error)) return nil;
     NSDictionary *values = @{
         @"className": className,
         @"middlewareName": KamoCLICamelCase(KamoCLIStripSuffix(className, @"Middleware")),
@@ -97,6 +117,7 @@ NSArray<KamoCLIFile *> *KamoCLIViewFiles(NSString *name, NSError **error) {
 NSArray<KamoCLIFile *> *KamoCLIValidatorFiles(NSString *name, NSError **error) {
     if (!ValidateName(name, @"validator", error)) return nil;
     NSString *className = KamoCLIValidatorName(name);
+    if (!ValidateGeneratedName(className, @"class", error)) return nil;
     NSDictionary *values = @{@"className": className};
     return @[
         [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Validators/%@.h", className]
@@ -109,6 +130,7 @@ NSArray<KamoCLIFile *> *KamoCLIValidatorFiles(NSString *name, NSError **error) {
 NSArray<KamoCLIFile *> *KamoCLISeederFiles(NSString *name, NSError **error) {
     if (!ValidateName(name, @"seeder", error)) return nil;
     NSString *className = KamoCLISeederName(name);
+    if (!ValidateGeneratedName(className, @"class", error)) return nil;
     return @[[KamoCLIFile fileWithPath:[NSString stringWithFormat:@"database/seeders/%@.m", className]
                               contents:Render(@"seeder.m", @{@"className": className})]];
 }
@@ -151,6 +173,7 @@ NSArray<KamoCLIFile *> *KamoCLIComponentFiles(NSString *name, NSError **error) {
             functionName, functionName, functionName]);
         return nil;
     }
+    if (!ValidateGeneratedName(functionName, @"function", error)) return nil;
     NSDictionary *values = @{@"className": functionName};
     return @[
         [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Views/%@.h", functionName]
@@ -297,7 +320,8 @@ NSArray<KamoCLICommand *> *KamoCLIGeneratorCommands(void) {
 
     [commands addObject:Generator(@"make:model", @"Create a model in app/Models",
         @"<name> [--migration] [--controller] [--resource] [--seed] [--all]",
-        @"The name is singularized: posts and Post both give Post (table posts).\n"
+        @"The name is singularized: posts and Post both give Post (table posts). Names Foundation,\n"
+        @"the system headers or Kamo already use (Comment, Handle, Point...) are refused.\n"
         @"--controller creates the controller for the model (PostsController), --resource a\n"
         @"resource controller, --seed a seeder (PostSeeder), --all all of them plus the migration.",
         @[[KamoCLIOption flag:@"migration" shortName:@"m" summary:@"Also create a migration for the model's table"],

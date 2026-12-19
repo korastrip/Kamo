@@ -2,6 +2,7 @@
 #import "KamoCLITestSupport.h"
 #import "KamoCLIGenerators.h"
 #import "KamoCLINew.h"
+#import "KamoCLIReservedNames.h"
 
 // A minimal application: what KamoCLIFindProjectRoot looks for.
 static NSString *MakeProject(NSString *name) {
@@ -112,6 +113,43 @@ KAMO_TEST(GeneratorComponentRefusesTagNames) {
     KTAssertNil(KamoCLIComponentFiles(@"button", &error));
     KTAssertContains(error.localizedDescription, @"'Button' is already a KamoHTML tag function");
     KTAssertNil(KamoCLIComponentFiles(@"Header", NULL));
+}
+
+KAMO_TEST(ReservedNamesCoverRealClashes) {
+    // Compile errors on macOS (CoreServices), Linux (libobjc2), or KamoHTML
+    // tags a class silently fails to subclass KamoModel with.
+    for (NSString *name in @[@"Comment", @"Handle", @"Point", @"Rect", @"Size", @"Style", @"Data", @"Class",
+                             @"Method", @"Ivar", @"Protocol", @"Object", @"Article", @"Video", @"Text", @"Component",
+                             @"KamoModel", @"KamoAnything", @"NSThing"]) {
+        if (!KamoCLIIsReservedName(name)) KTFail(@"%@ should be reserved", name);
+    }
+    for (NSString *name in @[@"Post", @"PostComment", @"User", @"Kamo", @"Kamos", @"Nsfw", @"Image", @"Range"]) {
+        if (KamoCLIIsReservedName(name)) KTFail(@"%@ should not be reserved", name);
+    }
+}
+
+KAMO_TEST(GeneratorsRefuseReservedNames) {
+    NSError *error = nil;
+    KTAssertNil(KamoCLIModelFiles(@"comments", &error));
+    KTAssertEqualObjects(error.localizedDescription,
+        @"Comment is already used by Foundation, the system headers or Kamo: a class with this name would not "
+        @"compile or would clash at runtime.\nPick another name, e.g. AppComment, or a more specific one "
+        @"(PostComment rather than Comment).");
+    KTAssertNotNil(KamoCLIModelFiles(@"post_comment", NULL));
+    KTAssertNil(KamoCLIControllerFiles(@"kamo_things", NO, NULL));
+    KTAssertNil(KamoCLIMiddlewareFiles(@"kamo", &error));
+    KTAssertContains(error.localizedDescription, @"KamoMiddleware starts with a prefix reserved");
+    KTAssertNil(KamoCLIValidatorFiles(@"kamo", NULL));
+    KTAssertNil(KamoCLISeederFiles(@"kamo", NULL));
+    KTAssertNil(KamoCLIComponentFiles(@"comment", &error));
+    KTAssertContains(error.localizedDescription, @"a function with this name");
+
+    NSString *root = MakeProject(@"make-reserved");
+    KamoCLITestRun *run = [KamoCLITestRun runIn:root];
+    KTAssertEqual(([run kamo:@[@"make:model", @"comment", @"-a"]]), 2);
+    KTAssertContains(run.errors, @"Comment is already used by");
+    KTAssertNil(KamoCLITestRead(root, @"app/Models/Comment.h"));
+    KTAssertEqualObjects([[NSFileManager defaultManager] contentsOfDirectoryAtPath:[root stringByAppendingPathComponent:@"database"] error:NULL], nil);
 }
 
 KAMO_TEST(GeneratorRejectsInvalidNames) {

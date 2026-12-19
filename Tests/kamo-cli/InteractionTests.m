@@ -188,9 +188,9 @@ KAMO_TEST(MakeModelAllCreatesEverything) {
     KTAssertContains(run.output, @"  INFO  Add to start/routes.m:\n        [router resource:@\"posts\" controller:@\"PostsController\"];");
 
     run = [KamoCLITestRun runIn:root];
-    KTAssertEqual(([run kamo:@[@"make:model", @"comment", @"-c"]]), 0);
-    KTAssertContains(KamoCLITestRead(root, @"app/Controllers/CommentsController.m"), @"- (id)index:(KamoContext *)ctx");
-    KTAssertNil(KamoCLITestRead(root, @"database/seeders/CommentSeeder.m"));
+    KTAssertEqual(([run kamo:@[@"make:model", @"review", @"-c"]]), 0);
+    KTAssertContains(KamoCLITestRead(root, @"app/Controllers/ReviewsController.m"), @"- (id)index:(KamoContext *)ctx");
+    KTAssertNil(KamoCLITestRead(root, @"database/seeders/ReviewSeeder.m"));
 }
 
 KAMO_TEST(NewAsksWhenInteractive) {
