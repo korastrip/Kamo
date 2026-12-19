@@ -15,6 +15,35 @@ static NSString *MakeApp(NSString *name) {
     return root;
 }
 
+// A built app whose binary lists one command (posts:prune-drafts) for
+// `help --raw` and otherwise prints its arguments.
+static NSString *MakeBuiltApp(NSString *name) {
+    NSString *root = MakeApp(name);
+    NSString *dir = [root stringByAppendingPathComponent:@"build/debug"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    NSString *binary = [dir stringByAppendingPathComponent:@"blog"];
+    [@"#!/bin/sh\nif [ \"$1\" = help ] && [ \"$2\" = --raw ]; then printf 'posts:prune-drafts\\tDelete old drafts\\n'; exit 0; fi\n"
+        @"echo \"ran $*\"\n" writeToFile:binary atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @0755} ofItemAtPath:binary error:NULL];
+    return root;
+}
+
+KAMO_TEST(HelpShowsAppCommands) {
+    NSString *root = MakeBuiltApp(@"help-app-command");
+    KamoCLITestRun *run = [KamoCLITestRun runIn:root];
+    KTAssertEqual(([run kamo:@[@"help", @"posts:prune-drafts"]]), 0);
+    KTAssertContains(run.output, @"Description:\n  Delete old drafts\n\nUsage:\n  kamo posts:prune-drafts [arguments...]\n");
+    KTAssertContains(run.output, @"Registered by the application");
+
+    run = [KamoCLITestRun runIn:root];
+    KTAssertEqual(([run kamo:@[@"--help", @"posts:prune-drafts"]]), 0);
+    KTAssertContains(run.output, @"kamo posts:prune-drafts [arguments...]");
+
+    run = [KamoCLITestRun runIn:root];
+    KTAssertEqual(([run kamo:@[@"help", @"posts:prune-draft"]]), 2);
+    KTAssertContains(run.errors, @"Did you mean \"posts:prune-drafts\"?");
+}
+
 KAMO_TEST(ListGroupsCommandsByNamespace) {
     KamoCLITestRun *run = [KamoCLITestRun runIn:NSTemporaryDirectory()];
     KTAssertEqual(([run kamo:@[@"list"]]), 0);

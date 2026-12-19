@@ -265,6 +265,27 @@ static void PrintCommandHelp(KamoCLIContext *context, KamoCLICommand *command) {
     [t write:help];
 }
 
+// `kamo help <name>`: a built-in command, else one the app registers (as
+// listed by its last build).
+static int PrintHelpFor(KamoCLIContext *context, NSString *name) {
+    KamoCLICommand *target = KamoCLICommandNamed(name);
+    NSDictionary<NSString *, NSString *> *appCommands = @{};
+    if (!target) {
+        NSString *root = KamoCLIFindProjectRoot(context.workingDirectory);
+        if (root) appCommands = KamoCLIAppCommands(root);
+        if (appCommands[name]) target = KamoCLIAppCommand(name, appCommands[name]);
+    }
+    if (!target) {
+        NSArray *suggestions = KamoCLISuggestions(name, appCommands.allKeys);
+        [context.terminal error:[NSString stringWithFormat:@"Command \"%@\" is not defined.%@", name,
+            suggestions.count ? [NSString stringWithFormat:@" Did you mean \"%@\"?", suggestions[0]]
+                              : @" Run `kamo list` to see every command."]];
+        return 2;
+    }
+    PrintCommandHelp(context, target);
+    return 0;
+}
+
 static KamoCLICommand *HelpCommand(void) {
     KamoCLICommand *command = [KamoCLICommand new];
     command.name = @"help";
@@ -276,15 +297,7 @@ static KamoCLICommand *HelpCommand(void) {
             PrintList(context, nil, NO);
             return 0;
         }
-        KamoCLICommand *target = KamoCLICommandNamed(arguments.positional[0]);
-        if (!target) {
-            NSArray *suggestions = KamoCLISuggestions(arguments.positional[0], @[]);
-            [context.terminal error:[NSString stringWithFormat:@"Command \"%@\" is not defined.%@", arguments.positional[0],
-                suggestions.count ? [NSString stringWithFormat:@" Did you mean \"%@\"?", suggestions[0]] : @""]];
-            return 2;
-        }
-        PrintCommandHelp(context, target);
-        return 0;
+        return PrintHelpFor(context, arguments.positional[0]);
     };
     return command;
 }
@@ -438,10 +451,7 @@ int KamoCLIMain(NSArray<NSString *> *arguments, KamoCLIContext *context) {
         return help ? 0 : 2;
     }
     KamoCLICommand *command = KamoCLICommandNamed(name);
-    if (help && command) {
-        PrintCommandHelp(context, command);
-        return 0;
-    }
+    if (help) return PrintHelpFor(context, name);
     if (!command) return UnknownCommand(context, name, rest);
     return RunCommand(context, command, rest);
 }

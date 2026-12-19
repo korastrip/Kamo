@@ -267,7 +267,11 @@ alone and `kamo help` print the same list (`kamo` alone exits 2).
 ### `kamo help [<command>]`, `kamo <command> --help`
 
 Description, usage, options (the command's, then the global ones; forwarded
-commands only take `-h`) and details.
+commands only take `-h`) and details. A command the app registers (listed by
+its last build, as for `kamo list`) gets the same page from its summary:
+usage `kamo <name> [arguments...]`, "Registered by the application". An
+unknown name: `ERROR  Command "x" is not defined.` with a "Did you mean"
+(app commands included) or ``Run `kamo list` to see every command.``, exit 2.
 
 ### `kamo about [--only=<section>] [--json]`
 

@@ -349,6 +349,16 @@ static KamoCLICommand *Forwarded(NSString *name, NSString *group, NSString *summ
     return command;
 }
 
+KamoCLICommand *KamoCLIAppCommand(NSString *name, NSString *summary) {
+    KamoCLICommand *command = Forwarded(name, @"Application", summary.length ? summary : @"Registered by the application",
+                                        @"[arguments...]");
+    command.details = [NSString stringWithFormat:
+        @"Registered by the application (registerCommand:summary:handler:). kamo builds the app\n"
+        @"(build/debug, or build/release when KAMO_BUILD=release), then runs `<app binary> %@`\n"
+        @"from the project root. Arguments are passed through unchanged.", name];
+    return command;
+}
+
 NSArray<KamoCLICommand *> *KamoCLIBuildCommands(void) {
     KamoCLICommand *serve = [KamoCLICommand new];
     serve.name = @"serve";

@@ -42,4 +42,7 @@ NSString *KamoCLIBinaryPath(NSString *root, BOOL release);
 /// build with `<binary> help --raw` (3 s at most). Empty when not built.
 NSDictionary<NSString *, NSString *> *KamoCLIAppCommands(NSString *root);
 
+/// A command the app registers, as a forwarded command (for help).
+KamoCLICommand *KamoCLIAppCommand(NSString *name, NSString *summary);
+
 NS_ASSUME_NONNULL_END
