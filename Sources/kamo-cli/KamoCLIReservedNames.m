@@ -340,11 +340,15 @@ BOOL KamoCLIIsReservedName(NSString *name) {
         }
         reserved = set;
     });
+    return KamoCLIHasReservedPrefix(name) || [reserved containsObject:name];
+}
+
+BOOL KamoCLIHasReservedPrefix(NSString *name) {
     for (NSString *prefix in @[@"Kamo", @"NS"]) {
         if (name.length > prefix.length && [name hasPrefix:prefix]
             && [[NSCharacterSet uppercaseLetterCharacterSet] characterIsMember:[name characterAtIndex:prefix.length]]) {
             return YES;
         }
     }
-    return [reserved containsObject:name];
+    return NO;
 }

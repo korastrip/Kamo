@@ -19,15 +19,49 @@ static BOOL ValidateName(NSString *name, NSString *what, NSError **error) {
     return NO;
 }
 
+// KamoHTML tags and helpers are C functions (Div, Button, P, Data...): a
+// component with the same name would not link, and a class with the same name
+// only gets a warning and is left without its superclass.
+static NSSet<NSString *> *KamoHTMLFunctionNames(void) {
+    static NSSet *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        names = [NSSet setWithArray:@[
+            @"Html", @"Head", @"Body", @"Title", @"Script", @"StyleTag", @"Noscript", @"Template", @"Meta",
+            @"Link", @"Main", @"Header", @"Footer", @"Nav", @"Section", @"Article", @"Aside", @"Address",
+            @"H1", @"H2", @"H3", @"H4", @"H5", @"H6", @"Div", @"P", @"Pre", @"Blockquote", @"Figure",
+            @"Figcaption", @"Ul", @"Ol", @"Li", @"Dl", @"Dt", @"Dd", @"Details", @"Summary", @"Dialog", @"Hr",
+            @"A", @"Span", @"Strong", @"Em", @"Small", @"Mark", @"Code", @"Kbd", @"Abbr", @"Time", @"Sub",
+            @"Sup", @"Del", @"Ins", @"Q", @"Cite", @"Br", @"Wbr", @"Form", @"Fieldset", @"Legend", @"Label",
+            @"Button", @"Select", @"Option", @"Optgroup", @"Textarea", @"Output", @"Progress", @"Meter",
+            @"Input", @"Table", @"Caption", @"Colgroup", @"Thead", @"Tbody", @"Tfoot", @"Tr", @"Th", @"Td",
+            @"Col", @"Picture", @"Video", @"Audio", @"Iframe", @"Canvas", @"Img", @"Source", @"Svg", @"G",
+            @"Path", @"Circle", @"SvgRect", @"Line", @"Polyline", @"Polygon",
+            @"Doctype", @"Stylesheet", @"TailwindCDN", @"Text", @"Textf", @"Raw", @"Fragment", @"Child",
+            @"Attr", @"Attrs", @"AddClass", @"Data", @"Aria", @"Tw", @"TwMerge",
+        ]];
+    });
+    return names;
+}
+
 // A generated class (or component function) must not reuse a name the
 // frameworks already have: `Comment` is a CoreServices struct on macOS.
-static BOOL ValidateGeneratedName(NSString *generated, NSString *kind, NSError **error) {
-    if (!KamoCLIIsReservedName(generated)) return YES;
+// `original` is the name as typed: normalizing turns NSThing into NsThing, so
+// the reserved prefixes are checked on both.
+static BOOL ValidateGeneratedName(NSString *generated, NSString *original, NSString *kind, NSError **error) {
+    NSString *reason = nil;
+    if (KamoCLIHasReservedPrefix(generated) || KamoCLIHasReservedPrefix(original)) {
+        NSString *name = KamoCLIHasReservedPrefix(generated) ? generated : original;
+        reason = [NSString stringWithFormat:@"%@ starts with a prefix reserved for Kamo's and Foundation's own names.", name];
+    } else if ([KamoHTMLFunctionNames() containsObject:generated]) {
+        reason = [NSString stringWithFormat:@"%@ is already a KamoHTML function: a %@ with this name would not compile "
+                                            @"or, as a class, would silently lose its superclass.", generated, kind];
+    } else if (KamoCLIIsReservedName(generated)) {
+        reason = [NSString stringWithFormat:@"%@ is already used by Foundation, the system headers or Kamo: a %@ with "
+                                            @"this name would not compile or would clash at runtime.", generated, kind];
+    }
+    if (!reason) return YES;
     if (error) {
-        NSString *reason = [generated hasPrefix:@"Kamo"] || [generated hasPrefix:@"NS"]
-            ? [NSString stringWithFormat:@"%@ starts with a prefix reserved for Kamo's and Foundation's own names.", generated]
-            : [NSString stringWithFormat:@"%@ is already used by Foundation, the system headers or Kamo: a %@ with "
-                                         @"this name would not compile or would clash at runtime.", generated, kind];
         *error = KamoCLIError([NSString stringWithFormat:
             @"%@\nPick another name, e.g. App%@, or a more specific one (PostComment rather than Comment).",
             reason, generated]);
@@ -45,7 +79,7 @@ static NSString *HumanTitle(NSString *name) {
 NSArray<KamoCLIFile *> *KamoCLIControllerFiles(NSString *name, BOOL resource, NSError **error) {
     if (!ValidateName(name, @"controller", error)) return nil;
     NSString *className = KamoCLIControllerName(name);
-    if (!ValidateGeneratedName(className, @"class", error)) return nil;
+    if (!ValidateGeneratedName(className, name, @"class", error)) return nil;
     NSString *base = KamoCLIStripSuffix(className, @"Controller");
     NSDictionary *values = @{
         @"className": className,
@@ -64,7 +98,7 @@ NSArray<KamoCLIFile *> *KamoCLIControllerFiles(NSString *name, BOOL resource, NS
 NSArray<KamoCLIFile *> *KamoCLIModelFiles(NSString *name, NSError **error) {
     if (!ValidateName(name, @"model", error)) return nil;
     NSString *className = KamoCLIModelName(name);
-    if (!ValidateGeneratedName(className, @"class", error)) return nil;
+    if (!ValidateGeneratedName(className, name, @"class", error)) return nil;
     NSDictionary *values = @{@"className": className, @"table": KamoCLITableName(className)};
     return @[
         [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Models/%@.h", className]
@@ -89,7 +123,7 @@ NSArray<KamoCLIFile *> *KamoCLIMigrationFiles(NSString *name, NSDate *date, NSEr
 NSArray<KamoCLIFile *> *KamoCLIMiddlewareFiles(NSString *name, NSError **error) {
     if (!ValidateName(name, @"middleware", error)) return nil;
     NSString *className = KamoCLIMiddlewareName(name);
-    if (!ValidateGeneratedName(className, @"class", error)) return nil;
+    if (!ValidateGeneratedName(className, name, @"class", error)) return nil;
     NSDictionary *values = @{
         @"className": className,
         @"middlewareName": KamoCLICamelCase(KamoCLIStripSuffix(className, @"Middleware")),
@@ -117,7 +151,7 @@ NSArray<KamoCLIFile *> *KamoCLIViewFiles(NSString *name, NSError **error) {
 NSArray<KamoCLIFile *> *KamoCLIValidatorFiles(NSString *name, NSError **error) {
     if (!ValidateName(name, @"validator", error)) return nil;
     NSString *className = KamoCLIValidatorName(name);
-    if (!ValidateGeneratedName(className, @"class", error)) return nil;
+    if (!ValidateGeneratedName(className, name, @"class", error)) return nil;
     NSDictionary *values = @{@"className": className};
     return @[
         [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Validators/%@.h", className]
@@ -130,50 +164,21 @@ NSArray<KamoCLIFile *> *KamoCLIValidatorFiles(NSString *name, NSError **error) {
 NSArray<KamoCLIFile *> *KamoCLISeederFiles(NSString *name, NSError **error) {
     if (!ValidateName(name, @"seeder", error)) return nil;
     NSString *className = KamoCLISeederName(name);
-    if (!ValidateGeneratedName(className, @"class", error)) return nil;
+    if (!ValidateGeneratedName(className, name, @"class", error)) return nil;
     return @[[KamoCLIFile fileWithPath:[NSString stringWithFormat:@"database/seeders/%@.m", className]
                               contents:Render(@"seeder.m", @{@"className": className})]];
-}
-
-// KamoHTML tags are C functions named after the element (Div, Button...): a
-// component with the same name would not link.
-static NSSet<NSString *> *HTMLTagFunctionNames(void) {
-    static NSSet *names;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSArray *tags = @[@"a", @"abbr", @"address", @"area", @"article", @"aside", @"audio", @"b", @"base",
-                          @"bdi", @"bdo", @"blockquote", @"body", @"br", @"button", @"canvas", @"caption",
-                          @"cite", @"code", @"col", @"colgroup", @"data", @"datalist", @"dd", @"del",
-                          @"details", @"dfn", @"dialog", @"div", @"dl", @"dt", @"em", @"embed", @"fieldset",
-                          @"figcaption", @"figure", @"footer", @"form", @"h1", @"h2", @"h3", @"h4", @"h5",
-                          @"h6", @"head", @"header", @"hgroup", @"hr", @"html", @"i", @"iframe", @"img",
-                          @"input", @"ins", @"kbd", @"label", @"legend", @"li", @"link", @"main", @"map",
-                          @"mark", @"menu", @"meta", @"meter", @"nav", @"noscript", @"object", @"ol",
-                          @"optgroup", @"option", @"output", @"p", @"param", @"picture", @"pre",
-                          @"progress", @"q", @"rp", @"rt", @"ruby", @"s", @"samp", @"script", @"search",
-                          @"section", @"select", @"slot", @"small", @"source", @"span", @"strong",
-                          @"style", @"sub", @"summary", @"sup", @"svg", @"table", @"tbody", @"td",
-                          @"template", @"textarea", @"tfoot", @"th", @"thead", @"time", @"title", @"tr",
-                          @"track", @"u", @"ul", @"var", @"video", @"wbr",
-                          @"document", @"text", @"raw", @"fragment", @"stylesheet", @"element",
-                          @"style_tag", @"svg_rect", @"rect", @"tailwind_cdn"];
-        NSMutableSet *set = [NSMutableSet set];
-        for (NSString *tag in tags) [set addObject:KamoCLIPascalCase(tag)];
-        names = set;
-    });
-    return names;
 }
 
 NSArray<KamoCLIFile *> *KamoCLIComponentFiles(NSString *name, NSError **error) {
     if (!ValidateName(name, @"component", error)) return nil;
     NSString *functionName = KamoCLIComponentName(name);
-    if ([HTMLTagFunctionNames() containsObject:functionName]) {
+    if ([KamoHTMLFunctionNames() containsObject:functionName]) {
         if (error) *error = KamoCLIError([NSString stringWithFormat:
-            @"'%@' is already a KamoHTML tag function. Pick a more specific name, e.g. Primary%@ or App%@.",
+            @"'%@' is already a KamoHTML function. Pick a more specific name, e.g. Primary%@ or App%@.",
             functionName, functionName, functionName]);
         return nil;
     }
-    if (!ValidateGeneratedName(functionName, @"function", error)) return nil;
+    if (!ValidateGeneratedName(functionName, name, @"function", error)) return nil;
     NSDictionary *values = @{@"className": functionName};
     return @[
         [KamoCLIFile fileWithPath:[NSString stringWithFormat:@"app/Views/%@.h", functionName]
@@ -320,8 +325,9 @@ NSArray<KamoCLICommand *> *KamoCLIGeneratorCommands(void) {
 
     [commands addObject:Generator(@"make:model", @"Create a model in app/Models",
         @"<name> [--migration] [--controller] [--resource] [--seed] [--all]",
-        @"The name is singularized: posts and Post both give Post (table posts). Names Foundation,\n"
-        @"the system headers or Kamo already use (Comment, Handle, Point...) are refused.\n"
+        @"The name is singularized: posts and Post both give Post (table posts); uncountable words\n"
+        @"(Data, Media, News...) are kept. Names Foundation, the system headers, Kamo or KamoHTML\n"
+        @"already use (Comment, Handle, Point, Article, P...) are refused.\n"
         @"--controller creates the controller for the model (PostsController), --resource a\n"
         @"resource controller, --seed a seeder (PostSeeder), --all all of them plus the migration.",
         @[[KamoCLIOption flag:@"migration" shortName:@"m" summary:@"Also create a migration for the model's table"],
@@ -420,7 +426,7 @@ NSArray<KamoCLICommand *> *KamoCLIGeneratorCommands(void) {
 
     [commands addObject:Generator(@"make:component", @"Create a KamoHTML component in app/Views", @"<name>",
         @"user_card gives the function UserCard() in app/Views/UserCard.{h,m}.\n"
-        @"Names of HTML tag functions (Button, Header...) are refused.", @[],
+        @"Names of KamoHTML functions (Button, Header, P...) are refused.", @[],
         ^int(KamoCLIContext *context, KamoCLIArguments *arguments) {
             return RunGenerator(context, arguments, @"make:component",
                 ^NSArray *(NSString *name, KamoCLIArguments *args, NSError **error) {

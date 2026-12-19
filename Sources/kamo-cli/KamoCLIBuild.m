@@ -405,6 +405,6 @@ NSArray<KamoCLICommand *> *KamoCLIBuildCommands(void) {
         Forwarded(@"migration:reset", @"Database", @"Roll back every migration", @"[--force]", @[force]),
         Forwarded(@"migration:fresh", @"Database", @"Drop every table and run all migrations", @"[--seed] [--force]",
                   @[[KamoCLIOption flag:@"seed" summary:@"Run every seeder afterwards"], force]),
-        Forwarded(@"db:seed", @"Database", @"Run seeders (all, or the classes given)", @"[<SeederClass>...]", @[]),
+        Forwarded(@"db:seed", @"Database", @"Run seeders (all, or the classes given)", @"[<SeederClass>...] [--force]", @[force]),
     ];
 }

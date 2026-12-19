@@ -24,8 +24,18 @@ NSString *KamoCLIGenerateAppKey(NSError **error) {
     return [@"base64:" stringByAppendingString:[data base64EncodedStringWithOptions:0]];
 }
 
-// Splits "export KEY = value" into key and raw value. NO for blanks/comments.
+static NSString *KamoCLIStripInlineComment(NSString *raw) {
+    NSRange comment = [raw rangeOfString:@" #"];
+    NSRange tab = [raw rangeOfString:@"\t#"];
+    if (tab.location < comment.location) comment = tab;
+    if (comment.location != NSNotFound) raw = [raw substringToIndex:comment.location];
+    return [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+}
+
+// Splits "export KEY = value" into key and raw value (everything after "=",
+// untrimmed). NO for blanks/comments. A CRLF line's "\r" is not part of it.
 static BOOL ParseAssignment(NSString *line, NSString **key, NSString **rawValue) {
+    if ([line hasSuffix:@"\r"]) line = [line substringToIndex:line.length - 1];
     NSString *trimmed = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     if (!trimmed.length || [trimmed hasPrefix:@"#"]) return NO;
     if ([trimmed hasPrefix:@"export "]) {
@@ -36,12 +46,12 @@ static BOOL ParseAssignment(NSString *line, NSString **key, NSString **rawValue)
     if (equals.location == NSNotFound || equals.location == 0) return NO;
     *key = [[trimmed substringToIndex:equals.location]
             stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    *rawValue = [[trimmed substringFromIndex:NSMaxRange(equals)]
-                 stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    *rawValue = [trimmed substringFromIndex:NSMaxRange(equals)];
     return YES;
 }
 
-static NSString *UnquoteValue(NSString *raw) {
+static NSString *UnquoteValue(NSString *untrimmed) {
+    NSString *raw = [untrimmed stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     unichar quote = raw.length ? [raw characterAtIndex:0] : 0;
     if (quote == '\'') {
         NSRange close = [raw rangeOfString:@"'" options:0 range:NSMakeRange(1, raw.length - 1)];
@@ -60,10 +70,9 @@ static NSString *UnquoteValue(NSString *raw) {
             [value appendFormat:@"%C", c];
         }
     }
-    // Unquoted: an inline comment starts at " #".
-    NSRange comment = [raw rangeOfString:@" #"];
-    if (comment.location != NSNotFound) raw = [raw substringToIndex:comment.location];
-    return [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    // Unquoted: an inline comment starts at " #" or "\t#", like the loader;
+    // "KEY= # note" is empty.
+    return KamoCLIStripInlineComment(untrimmed);
 }
 
 NSString *KamoCLIEnvValue(NSString *contents, NSString *key) {
@@ -90,19 +99,28 @@ static NSString *FormatValue(NSString *value) {
 NSString *KamoCLIEnvSetValue(NSString *contents, NSString *key, NSString *value) {
     NSMutableArray<NSString *> *lines = [[contents componentsSeparatedByString:@"\n"] mutableCopy];
     NSString *assignment = [NSString stringWithFormat:@"%@=%@", key, FormatValue(value)];
+    // A CRLF file stays CRLF.
+    BOOL crlf = [contents rangeOfString:@"\r\n"].location != NSNotFound;
 
     for (NSUInteger i = 0; i < lines.count; i++) {
         NSString *lineKey, *raw;
         if (ParseAssignment(lines[i], &lineKey, &raw) && [lineKey isEqualToString:key]) {
             BOOL exported = [[lines[i] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
                              hasPrefix:@"export "];
-            lines[i] = exported ? [@"export " stringByAppendingString:assignment] : assignment;
+            NSString *line = exported ? [@"export " stringByAppendingString:assignment] : assignment;
+            lines[i] = [lines[i] hasSuffix:@"\r"] ? [line stringByAppendingString:@"\r"] : line;
             return [lines componentsJoinedByString:@"\n"];
         }
     }
 
     // Append, keeping exactly one trailing newline.
-    while (lines.count && [lines.lastObject length] == 0) [lines removeLastObject];
+    while (lines.count && ([lines.lastObject length] == 0 || [lines.lastObject isEqualToString:@"\r"])) {
+        [lines removeLastObject];
+    }
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        if ([lines[i] hasSuffix:@"\r"]) lines[i] = [lines[i] substringToIndex:[lines[i] length] - 1];
+    }
     [lines addObject:assignment];
-    return [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
+    NSString *newline = crlf ? @"\r\n" : @"\n";
+    return [[lines componentsJoinedByString:newline] stringByAppendingString:newline];
 }

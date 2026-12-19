@@ -94,3 +94,30 @@ KAMO_TEST(NamesValidation) {
     KTAssertFalse(KamoCLIIsValidName(@"admin/posts"));
     KTAssertFalse(KamoCLIIsValidName(@"post$"));
 }
+
+KAMO_TEST(NamesInflectTrickyEndings) {
+    NSDictionary<NSString *, NSString *> *singulars = @{
+        @"Movies": @"Movie", @"cookies": @"cookie", @"pies": @"pie", @"zombies": @"zombie", @"stories": @"story",
+        @"sizes": @"size", @"prizes": @"prize", @"buzzes": @"buzz", @"quizzes": @"quiz", @"caches": @"cache", @"beaches": @"beach",
+        @"campus": @"campus", @"campuses": @"campus", @"alias": @"alias", @"aliases": @"alias", @"houses": @"house",
+        @"databases": @"database", @"ideas": @"idea", @"menus": @"menu", @"analysis": @"analysis",
+        @"BlogMovies": @"BlogMovie",
+    };
+    for (NSString *plural in singulars) {
+        if (![KamoCLISingularize(plural) isEqualToString:singulars[plural]]) {
+            KTFail(@"singular of %@: %@, expected %@", plural, KamoCLISingularize(plural), singulars[plural]);
+        }
+    }
+    NSDictionary<NSString *, NSString *> *plurals = @{
+        @"movie": @"movies", @"size": @"sizes", @"cache": @"caches", @"campus": @"campuses", @"alias": @"aliases",
+        @"ideas": @"ideas", @"menus": @"menus", @"menu": @"menus", @"basis": @"bases", @"movies": @"movies",
+        @"campuses": @"campuses", @"virus": @"viruses",
+    };
+    for (NSString *singular in plurals) {
+        if (![KamoCLIPluralize(singular) isEqualToString:plurals[singular]]) {
+            KTFail(@"plural of %@: %@, expected %@", singular, KamoCLIPluralize(singular), plurals[singular]);
+        }
+    }
+    KTAssertEqualObjects(KamoCLIModelName(@"movies"), @"Movie");
+    KTAssertEqualObjects(KamoCLITableName(@"Campus"), @"campuses");
+}

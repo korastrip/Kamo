@@ -10,4 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// (Comment, Handle, Point, Rect, Article, Object, Protocol...).
 BOOL KamoCLIIsReservedName(NSString *name);
 
+/// YES when `name` starts with Kamo or NS followed by a capital letter.
+BOOL KamoCLIHasReservedPrefix(NSString *name);
+
 NS_ASSUME_NONNULL_END

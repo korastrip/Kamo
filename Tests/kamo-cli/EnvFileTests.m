@@ -43,3 +43,16 @@ KAMO_TEST(EnvGeneratesBase64AppKeys) {
     KTAssertEqual(bytes.length, 32);
     KTAssertFalse([key isEqualToString:KamoCLIGenerateAppKey(NULL)]);
 }
+
+KAMO_TEST(EnvHandlesCRLFTabsAndLeadingComments) {
+    NSString *env = @"APP_KEY=\r\nPORT=3333\r\nTAB=x\t# note\r\nNOTE= # set me\r\nTABNOTE=\t# set me\r\n";
+    KTAssertEqualObjects(KamoCLIEnvValue(env, @"APP_KEY"), @"");
+    KTAssertEqualObjects(KamoCLIEnvValue(env, @"PORT"), @"3333");
+    KTAssertEqualObjects(KamoCLIEnvValue(env, @"TAB"), @"x");
+    KTAssertEqualObjects(KamoCLIEnvValue(env, @"NOTE"), @"");
+    KTAssertEqualObjects(KamoCLIEnvValue(env, @"TABNOTE"), @"");
+    // Writing keeps the file's CRLF line endings.
+    KTAssertEqualObjects(KamoCLIEnvSetValue(@"APP_KEY=\r\nPORT=3333\r\n", @"APP_KEY", @"k"),
+                         @"APP_KEY=k\r\nPORT=3333\r\n");
+    KTAssertEqualObjects(KamoCLIEnvSetValue(@"PORT=3333\r\n", @"APP_KEY", @"k"), @"PORT=3333\r\nAPP_KEY=k\r\n");
+}

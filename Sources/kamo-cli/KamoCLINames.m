@@ -85,7 +85,8 @@ static NSSet<NSString *> *Uncountable(void) {
     dispatch_once(&once, ^{
         words = [NSSet setWithArray:@[@"equipment", @"information", @"rice", @"money", @"species",
                                       @"series", @"fish", @"sheep", @"deer", @"news", @"metadata",
-                                      @"feedback", @"software", @"hardware", @"settings", @"auth"]];
+                                      @"feedback", @"software", @"hardware", @"settings", @"auth",
+                                      @"data", @"media"]];
     });
     return words;
 }
@@ -117,6 +118,35 @@ static BOOL IsVowel(unichar c) {
     return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u';
 }
 
+// Singulars the suffix rules would get wrong.
+static NSSet<NSString *> *WordsEndingIn(NSString *ending) {
+    static NSDictionary<NSString *, NSSet *> *lists;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        lists = @{
+            // movies -> movie, not movy.
+            @"ie": [NSSet setWithArray:@[@"movie", @"cookie", @"pie", @"tie", @"lie", @"die", @"zombie", @"rookie",
+                                         @"hoodie", @"selfie", @"smoothie", @"calorie", @"genie", @"prairie",
+                                         @"newbie", @"freebie", @"goalie", @"brownie", @"auntie", @"sortie"]],
+            // caches -> cache, not cach.
+            @"che": [NSSet setWithArray:@[@"cache", @"niche", @"ache", @"headache", @"avalanche", @"moustache",
+                                          @"mustache", @"quiche", @"cliche", @"psyche", @"tranche", @"creche",
+                                          @"microfiche", @"panache"]],
+            // Singulars ending in "us" and "as": campus -> campuses.
+            @"us": [NSSet setWithArray:@[@"campus", @"virus", @"bonus", @"census", @"focus", @"genius", @"cactus",
+                                         @"chorus", @"circus", @"corpus", @"octopus", @"prospectus", @"syllabus",
+                                         @"apparatus", @"nexus", @"sinus", @"surplus", @"thesaurus", @"walrus",
+                                         @"abacus", @"hippopotamus", @"stimulus", @"radius", @"fungus", @"bus",
+                                         @"status", @"plus", @"minus", @"lotus", @"onus", @"opus"]],
+            @"as": [NSSet setWithArray:@[@"alias", @"atlas", @"bias", @"canvas", @"gas", @"christmas",
+                                         @"pancreas", @"lens"]],
+            // Plurals ending in "us": menus -> menu.
+            @"u": [NSSet setWithArray:@[@"menu", @"guru", @"emu", @"haiku", @"tutu", @"gnu", @"tofu", @"kudzu"]],
+        };
+    });
+    return lists[ending];
+}
+
 static NSString *PluralOf(NSString *lower) {
     NSString *irregular = IrregularPlurals()[lower];
     if (irregular) return irregular;
@@ -130,28 +160,52 @@ static NSString *PluralOf(NSString *lower) {
     for (NSString *suffix in @[@"ss", @"sh", @"ch", @"x", @"z"]) {
         if ([lower hasSuffix:suffix]) return [lower stringByAppendingString:@"es"];
     }
+    // "campus", "alias", "analysis" are singular; "menus", "ideas", "taxis" plural.
+    NSString *withoutS = n > 1 ? [lower substringToIndex:n - 1] : lower;
+    if ([lower hasSuffix:@"us"] && ![WordsEndingIn(@"u") containsObject:withoutS]) {
+        return [lower stringByAppendingString:@"es"];
+    }
+    if ([lower hasSuffix:@"as"] && [WordsEndingIn(@"as") containsObject:lower]) {
+        return [lower stringByAppendingString:@"es"];
+    }
+    if ([lower hasSuffix:@"sis"] || [lower hasSuffix:@"xis"]) {
+        return [[lower substringToIndex:n - 2] stringByAppendingString:@"es"];
+    }
     if ([lower hasSuffix:@"s"]) return lower; // already plural
     return [lower stringByAppendingString:@"s"];
 }
 
 static NSString *SingularOf(NSString *lower) {
+    if ([Uncountable() containsObject:lower]) return lower;
     for (NSString *singular in IrregularPlurals()) {
         if ([IrregularPlurals()[singular] isEqualToString:lower]) return singular;
     }
-    if (IrregularPlurals()[lower] || [Uncountable() containsObject:lower]) return lower;
+    if (IrregularPlurals()[lower]) return lower;
 
     NSUInteger n = lower.length;
+    if (n < 2 || ![lower hasSuffix:@"s"] || [lower hasSuffix:@"ss"]) return lower;
+    NSString *withoutS = [lower substringToIndex:n - 1];
+    NSString *withoutES = n > 2 ? [lower substringToIndex:n - 2] : withoutS;
+
     if (n > 3 && [lower hasSuffix:@"ies"]) {
+        if ([WordsEndingIn(@"ie") containsObject:withoutS]) return withoutS;
         return [[lower substringToIndex:n - 3] stringByAppendingString:@"y"];
     }
-    for (NSString *suffix in @[@"sses", @"shes", @"ches", @"xes", @"zes"]) {
-        if ([lower hasSuffix:suffix]) return [lower substringToIndex:n - 2];
+    if ([lower hasSuffix:@"ches"]) {
+        return [WordsEndingIn(@"che") containsObject:withoutS] ? withoutS : withoutES;
     }
-    if (n > 1 && [lower hasSuffix:@"s"] && ![lower hasSuffix:@"ss"]
-        && ![lower hasSuffix:@"us"] && ![lower hasSuffix:@"is"]) {
-        return [lower substringToIndex:n - 1];
+    // buzzes -> buzz (quizzes is irregular); sizes -> size, not siz.
+    for (NSString *suffix in @[@"sses", @"shes", @"xes", @"zzes"]) {
+        if ([lower hasSuffix:suffix]) return withoutES;
     }
-    return lower;
+    if (([lower hasSuffix:@"uses"] && [WordsEndingIn(@"us") containsObject:withoutES])
+        || ([lower hasSuffix:@"ases"] && [WordsEndingIn(@"as") containsObject:withoutES])) {
+        return withoutES;
+    }
+    if ([lower hasSuffix:@"us"]) return [WordsEndingIn(@"u") containsObject:withoutS] ? withoutS : lower;
+    if ([lower hasSuffix:@"as"] && [WordsEndingIn(@"as") containsObject:lower]) return lower;
+    if ([lower hasSuffix:@"is"]) return lower;
+    return withoutS;
 }
 
 static NSString *InflectLastWord(NSString *word, NSString *(*inflect)(NSString *)) {

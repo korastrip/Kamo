@@ -1,6 +1,7 @@
 #import "KamoTest.h"
 #import "KamoCLITestSupport.h"
 #import "KamoCLIGenerators.h"
+#import "KamoCLINames.h"
 #import "KamoCLINew.h"
 #import "KamoCLIReservedNames.h"
 
@@ -111,7 +112,7 @@ KAMO_TEST(GeneratorComponentRefusesTagNames) {
     KTAssertContains(files[1].contents, @"TwMerge(");
     NSError *error = nil;
     KTAssertNil(KamoCLIComponentFiles(@"button", &error));
-    KTAssertContains(error.localizedDescription, @"'Button' is already a KamoHTML tag function");
+    KTAssertContains(error.localizedDescription, @"'Button' is already a KamoHTML function");
     KTAssertNil(KamoCLIComponentFiles(@"Header", NULL));
 }
 
@@ -150,6 +151,36 @@ KAMO_TEST(GeneratorsRefuseReservedNames) {
     KTAssertContains(run.errors, @"Comment is already used by");
     KTAssertNil(KamoCLITestRead(root, @"app/Models/Comment.h"));
     KTAssertEqualObjects([[NSFileManager defaultManager] contentsOfDirectoryAtPath:[root stringByAppendingPathComponent:@"database"] error:NULL], nil);
+}
+
+KAMO_TEST(GeneratorsRefuseKamoHTMLNamesAndTypedPrefixes) {
+    // Tags the generated reserved list misses (one letter, headings) only
+    // warned: the class compiled without its superclass.
+    NSError *error = nil;
+    for (NSString *name in @[@"p", @"a", @"q", @"g", @"h1", @"article", @"textf", @"tw_merge"]) {
+        error = nil;
+        if (KamoCLIModelFiles(name, &error)) KTFail(@"make:model %@ should be refused", name);
+        KTAssertContains(error.localizedDescription, @"is already a KamoHTML function");
+    }
+    KTAssertNotNil(KamoCLIModelFiles(@"map", NULL));
+    KTAssertNotNil(KamoCLIModelFiles(@"paragraph", NULL));
+
+    // The NS prefix is checked on the name as typed, before NSThing becomes NsThing.
+    KTAssertNil(KamoCLIModelFiles(@"NSThing", &error));
+    KTAssertContains(error.localizedDescription, @"NSThing starts with a prefix reserved");
+    KTAssertNil(KamoCLIControllerFiles(@"NSPosts", NO, NULL));
+    KTAssertNil(KamoCLIComponentFiles(@"NSCard", NULL));
+    KTAssertNotNil(KamoCLIModelFiles(@"Nsfw", NULL));
+
+    // Data stays Data (not Datum), and is then refused: Data() is a KamoHTML function.
+    KTAssertEqualObjects(KamoCLIModelName(@"Data"), @"Data");
+    KTAssertEqualObjects(KamoCLIModelName(@"media"), @"Media");
+    KTAssertEqualObjects(KamoCLITableName(@"Media"), @"media");
+    KTAssertNil(KamoCLIModelFiles(@"Data", &error));
+    KTAssertContains(error.localizedDescription, @"Data is already a KamoHTML function");
+    NSArray<KamoCLIFile *> *files = KamoCLIModelFiles(@"sensor_data", NULL);
+    KTAssertEqualObjects(Paths(files), (@[@"app/Models/SensorData.h", @"app/Models/SensorData.m"]));
+    KTAssertContains(files[1].contents, @"return @\"sensor_data\";");
 }
 
 KAMO_TEST(GeneratorRejectsInvalidNames) {
