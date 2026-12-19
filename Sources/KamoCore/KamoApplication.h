@@ -59,6 +59,17 @@ typedef int (^KamoCommandHandler)(KamoApplication *app, NSArray<NSString *> *arg
 /// -listenOnHost:port:error:, so set it at boot.
 @property (nonatomic, copy, nullable) NSString *poweredBy;
 
+/// Server limits, given to the server by -listenOnHost:port:error: (set them
+/// at boot). Defaults come from the environment, then the KamoServer defaults:
+///   MAX_BODY_SIZE        bytes, larger bodies get 413 (10485760 = 10 MiB)
+///   MAX_HEADER_SIZE      bytes for request line + headers, else 431 (65536)
+///   KEEP_ALIVE_TIMEOUT   seconds an idle keep-alive connection stays open (5)
+///   READ_TIMEOUT         seconds to receive a request once started, else 408 (30)
+@property (nonatomic) NSUInteger maxBodySize;
+@property (nonatomic) NSUInteger maxHeaderSize;
+@property (nonatomic) NSTimeInterval keepAliveTimeout;
+@property (nonatomic) NSTimeInterval readTimeout;
+
 /// Output for commands (colors, badges, dotted rows, tasks, prompts):
 /// +[KamoTerminal processTerminal] by default. Tests can swap it to capture
 /// output. --ansi / --no-ansi on the command line apply to it.
@@ -89,7 +100,10 @@ typedef int (^KamoCommandHandler)(KamoApplication *app, NSArray<NSString *> *arg
 
 #pragma mark Running
 
-/// Starts the HTTP server in the background (non-blocking).
+/// Starts the HTTP server in the background (non-blocking). First asks every
+/// middleware that implements -prepareToServe:error: whether it can work;
+/// returns NO with its error (and starts nothing) if one cannot, so a
+/// misconfigured app (no APP_KEY in production...) refuses to start.
 - (BOOL)listenOnHost:(NSString *)host port:(uint16_t)port error:(NSError **)error;
 /// Stops the server; also makes a blocking `serve` (runWithArguments:) return.
 - (void)stop;
@@ -98,11 +112,18 @@ typedef int (^KamoCommandHandler)(KamoApplication *app, NSArray<NSString *> *arg
 - (void)registerCommand:(NSString *)name
                 summary:(NSString *)summary
                 handler:(KamoCommandHandler)handler;
+/// Same, with the arguments shown by `<command> --help` and `help <command>`
+/// ("[--seed] [--force]", or @"" for none). nil shows "[arguments...]".
+- (void)registerCommand:(NSString *)name
+                summary:(NSString *)summary
+                  usage:(nullable NSString *)usage
+                handler:(KamoCommandHandler)handler;
 
 /// Entry point for main(). arguments[0] is the executable path.
 ///   (none) | serve [--host h] [--port p]   start the server and block
 ///   routes [-v] [--json]                   print the route table
 ///   help [--raw]                           list commands
+///   help <command>                         that command's help (= <command> --help)
 ///   <registered command> [args...]         run it and return its exit code
 /// HOST and PORT default to the HOST/PORT env vars, then 0.0.0.0:3333.
 /// An exception escaping a command or the server start prints

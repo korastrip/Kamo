@@ -31,9 +31,12 @@ static NSString *KamoEnvParseValue(NSString *raw) {
         return value;
     }
 
-    // Unquoted: " #" starts an inline comment.
+    // Unquoted: " #" or "\t#" starts an inline comment. Looked for in the
+    // untrimmed value, so "KEY= # note" is empty rather than "# note".
+    value = raw;
     NSRange comment = [value rangeOfString:@" #"];
-    if (comment.location == NSNotFound) comment = [value rangeOfString:@"\t#"];
+    NSRange tab = [value rangeOfString:@"\t#"];
+    if (tab.location < comment.location) comment = tab;
     if (comment.location != NSNotFound) value = [value substringToIndex:comment.location];
     return [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
 }

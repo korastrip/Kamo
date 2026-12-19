@@ -83,3 +83,19 @@ void KamoLogDebug(NSString *format, ...) { KAMO_LOG_IMPL(KamoLogLevelDebug); }
 void KamoLogInfo(NSString *format, ...) { KAMO_LOG_IMPL(KamoLogLevelInfo); }
 void KamoLogWarn(NSString *format, ...) { KAMO_LOG_IMPL(KamoLogLevelWarn); }
 void KamoLogError(NSString *format, ...) { KAMO_LOG_IMPL(KamoLogLevelError); }
+
+NSString *KamoLogEscape(NSString *string) {
+    if (string.length == 0) return @"";
+    NSMutableString *escaped = nil;
+    for (NSUInteger i = 0; i < string.length; i++) {
+        unichar c = [string characterAtIndex:i];
+        BOOL control = c < 0x20 || c == 0x7F || (c >= 0x80 && c < 0xA0) || c == 0x2028 || c == 0x2029;
+        if (control && !escaped) escaped = [[string substringToIndex:i] mutableCopy];
+        if (control) {
+            [escaped appendFormat:c > 0xFF ? @"\\u%04X" : @"\\x%02X", (unsigned)c];
+        } else if (escaped) {
+            [escaped appendFormat:@"%C", c];
+        }
+    }
+    return escaped ?: string;
+}

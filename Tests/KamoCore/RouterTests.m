@@ -317,3 +317,66 @@ KAMO_TEST(RouterMatchingWhileRoutesAreAdded) {
     KTAssertEqual(failures, 0);
     KTAssertEqualObjects(MatchedPattern(router, @"GET", @"/added199"), @"/added199");
 }
+
+KAMO_TEST(RouterMatchesWhileRoutesAreAdded) {
+    KamoRouter *router = [KamoRouter new];
+    [[router get:@"/posts/:id" handler:^id(KamoContext *ctx) { return nil; }] where:@"id" matches:@"[0-9]+"];
+    __block volatile BOOL done = NO;
+    __block volatile long misses = 0;
+    __block volatile int latest = 0;
+    dispatch_group_t readers = dispatch_group_create();
+    for (int r = 0; r < 4; r++) {
+        dispatch_group_async(readers, dispatch_get_global_queue(0, 0), ^{
+            while (!done) {
+                @autoreleasepool {
+                    if ([router match:@"GET" path:@"/posts/42" methodNotAllowed:NULL] == nil) misses++;
+                    // Routes being configured right now: constraints, names and middleware change under us.
+                    for (int i = latest; i >= 0 && i > latest - 3; i--) {
+                        KamoRouteMatch *match = [router match:@"GET" path:[NSString stringWithFormat:@"/r%d/abc", i]
+                                             methodNotAllowed:NULL];
+                        (void)match.route.middleware;
+                        (void)match.route.name;
+                        [router allowedMethodsForPath:[NSString stringWithFormat:@"/r%d/123", i]];
+                    }
+                }
+            }
+        });
+    }
+    for (int i = 0; i < 400; i++) {
+        @autoreleasepool {
+            latest = i;
+            KamoRoute *route = [router get:[NSString stringWithFormat:@"/r%d/:id", i] handler:^id(KamoContext *ctx) { return nil; }];
+            for (int c = 0; c < 4; c++) [route where:@"id" matches:@"[a-z]+"];
+            [route as:[NSString stringWithFormat:@"r%d", i]];
+            for (int m = 0; m < 4; m++) [route middleware:@[ @"auth" ]];
+            [[router group:^{
+                [router get:[NSString stringWithFormat:@"/g%d", i] handler:^id(KamoContext *ctx) { return nil; }];
+            }] prefix:@"/admin"];
+        }
+    }
+    done = YES;
+    dispatch_group_wait(readers, DISPATCH_TIME_FOREVER);
+    KTAssertEqual(misses, 0);
+    KTAssertNotNil([router match:@"GET" path:@"/r399/abc" methodNotAllowed:NULL]);
+    KTAssertNil([router match:@"GET" path:@"/r399/123" methodNotAllowed:NULL]);
+    KTAssertNotNil([router match:@"GET" path:@"/admin/g399" methodNotAllowed:NULL]);
+    KTAssertEqual([router match:@"GET" path:@"/r7/x" methodNotAllowed:NULL].route.middleware.count, 4);
+    KTAssertEqualObjects([router urlFor:@"r7" params:@{ @"id": @"x" }], @"/r7/x");
+}
+
+KAMO_TEST(RouterParamsKeepEncodedSlashes) {
+    KamoRouter *router = [KamoRouter new];
+    [[router get:@"/files/:name" handler:Noop()] as:@"files.show"];
+    NSString *url = [router urlFor:@"files.show" params:@{@"name": @"a/b c"}];
+    KTAssertEqualObjects(url, @"/files/a%2Fb%20c");
+    KamoRouteMatch *match = [router match:@"GET" rawPath:url methodNotAllowed:NULL];
+    KTAssertEqualObjects(match.params[@"name"], @"a/b c");
+    KTAssertNil([router match:@"GET" rawPath:@"/files/a/b" methodNotAllowed:NULL]);
+    KTAssertEqualObjects([router allowedMethodsForRawPath:url], (@[@"GET", @"HEAD"]));
+}
+
+KAMO_TEST(RouterUrlForStaticSegmentsDoNotEatParams) {
+    KamoRouter *router = [KamoRouter new];
+    [[router get:@"/posts/:id" handler:Noop()] as:@"posts.show"];
+    KTAssertEqualObjects([router urlFor:@"posts.show" params:(@{@"id": @1, @"posts": @"x"})], @"/posts/1?posts=x");
+}

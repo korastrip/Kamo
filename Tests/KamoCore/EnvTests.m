@@ -40,6 +40,17 @@ KAMO_TEST(EnvParsesDotEnvSyntax) {
     KTAssertEqualObjects([env get:@"KAMO_T_EMPTY" default:@"fallback"], @"fallback");
 }
 
+KAMO_TEST(EnvCommentRightAfterTheEqualsSign) {
+    NSString *path = WriteEnvFile(@"comments.env",
+        @"KAMO_T_NOTE= # set me\n"
+        @"KAMO_T_TABNOTE=\t# set me\n"
+        @"KAMO_T_TAB=x\t# comment\n");
+    KamoEnv *env = [[KamoEnv alloc] initWithFile:path];
+    KTAssertEqualObjects([env get:@"KAMO_T_NOTE"], @"");
+    KTAssertEqualObjects([env get:@"KAMO_T_TABNOTE"], @"");
+    KTAssertEqualObjects([env get:@"KAMO_T_TAB"], @"x");
+}
+
 KAMO_TEST(EnvRealEnvironmentWins) {
     NSString *path = WriteEnvFile(@"override.env", @"KAMO_T_REAL=from-file\n");
     setenv("KAMO_T_REAL", "from-process", 1);

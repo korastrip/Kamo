@@ -600,6 +600,7 @@ KAMO_TEST(AppCommandOutputUsesTheTerminal) {
 
     [output setString:@""];
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"help" ]]), 0);
+    KTAssertContains(output, @"Usage:\n  ./app <command> [arguments]\n");
     KTAssertContains(output, @" cache\n  cache:clear");
 
     KTAssertEqual(([app runWithArguments:@[ @"./app", @"cache:clera" ]]), 2);
@@ -723,4 +724,151 @@ KAMO_TEST(AppRequestReleasesItsContext) {
         KTAssertNil(weakContext);
         KTAssertNil(weakResponse);
     }
+}
+
+KAMO_TEST(AppLogsServerErrorAborts) {
+    KamoLogger *logger = [KamoLogger sharedLogger];
+    KamoLogLevel previous = logger.level;
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    logger.level = KamoLogLevelInfo;
+    logger.outputHandler = ^(KamoLogLevel level, NSString *line) {
+        @synchronized(lines) {
+            if (level == KamoLogLevelError) [lines addObject:line];
+        }
+    };
+    KamoApplication *app = TestApp();
+    [app.router get:@"/broken" handler:^id(KamoContext *ctx) { KamoAbort(503, @"template exploded"); }];
+    [app.router get:@"/missing" handler:^id(KamoContext *ctx) { KamoAbort(404, @"nope"); }];
+    KTAssertEqual([app handleRequest:Req(@"GET", @"/broken", nil)].statusCode, 503);
+    KTAssertEqual([app handleRequest:Req(@"GET", @"/missing", nil)].statusCode, 404);
+    logger.outputHandler = nil;
+    logger.level = previous;
+    KTAssertEqual(lines.count, 1);
+    if (lines.count == 1) KTAssertContains(lines[0], @"GET /broken -> 503 template exploded");
+}
+
+KAMO_TEST(AppRoutesEncodedSlashesAndLogsRawPaths) {
+    KamoLogger *logger = [KamoLogger sharedLogger];
+    KamoLogLevel previous = logger.level;
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    logger.level = KamoLogLevelInfo;
+    logger.outputHandler = ^(KamoLogLevel level, NSString *line) {
+        @synchronized(lines) { [lines addObject:line]; }
+    };
+    KamoApplication *app = TestApp();
+    [app use:[KamoRequestLoggerMiddleware new]];
+    [[app.router get:@"/files/:name" handler:^id(KamoContext *ctx) { return [ctx param:@"name"]; }] as:@"files"];
+    [app.router get:@"/boom/:x" handler:^id(KamoContext *ctx) { KamoAbort(500, @"boom"); }];
+    KamoResponse *res = [app handleRequest:Req(@"GET", [app.router urlFor:@"files" params:@{@"name": @"a/b"}], nil)];
+    KTAssertEqual(res.statusCode, 200);
+    KTAssertEqualObjects([[NSString alloc] initWithData:res.body encoding:NSUTF8StringEncoding], @"a/b");
+    [app handleRequest:Req(@"GET", @"/boom/x%0A2026-01-01T00:00:00Z%20INFO%20%20GET%20/admin%20200", nil)];
+    logger.outputHandler = nil;
+    logger.level = previous;
+    for (NSString *line in lines) {
+        if ([line rangeOfString:@"\n"].location != NSNotFound) KTFail(@"forged log line: %@", line);
+    }
+    KTAssertTrue([[lines componentsJoinedByString:@"|"] rangeOfString:@"/boom/x%0A2026"].location != NSNotFound);
+}
+
+KAMO_TEST(AppServerLimitsComeFromTheEnvironment) {
+    KamoEnv *env = [KamoEnv sharedEnv];
+    KamoApplication *defaults = TestApp();
+    KTAssertEqual(defaults.maxBodySize, 10 * 1024 * 1024);
+    KTAssertEqual(defaults.maxHeaderSize, 64 * 1024);
+    KTAssertEqual((long)defaults.keepAliveTimeout, 5);
+    KTAssertEqual((long)defaults.readTimeout, 30);
+
+    [env set:@"MAX_BODY_SIZE" value:@"1024"];
+    [env set:@"MAX_HEADER_SIZE" value:@"4096"];
+    [env set:@"KEEP_ALIVE_TIMEOUT" value:@"2"];
+    [env set:@"READ_TIMEOUT" value:@"7"];
+    KamoApplication *app = TestApp();
+    [env set:@"MAX_BODY_SIZE" value:nil];
+    [env set:@"MAX_HEADER_SIZE" value:nil];
+    [env set:@"KEEP_ALIVE_TIMEOUT" value:nil];
+    [env set:@"READ_TIMEOUT" value:nil];
+    KTAssertEqual(app.maxBodySize, 1024);
+    KTAssertEqual(app.maxHeaderSize, 4096);
+    KTAssertEqual((long)app.keepAliveTimeout, 2);
+    KTAssertEqual((long)app.readTimeout, 7);
+
+    app.maxBodySize = 16;
+    [app.router post:@"/" handler:^id(KamoContext *ctx) { return @"ok"; }];
+    NSError *error = nil;
+    KTAssertTrue([app listenOnHost:@"127.0.0.1" port:0 error:&error]);
+    KTAssertEqual(app.server.maxBodySize, 16);
+    KTAssertEqual(app.server.maxHeaderSize, 4096);
+    KTAssertEqual((long)app.server.keepAliveTimeout, 2);
+    KTAssertEqual((long)app.server.readTimeout, 7);
+    [app stop];
+}
+
+@interface CoreTestUnreadyMiddleware : NSObject <KamoMiddleware>
+@property (nonatomic) BOOL ready;
+@property (nonatomic) NSInteger prepared;
+@end
+
+@implementation CoreTestUnreadyMiddleware
+- (void)handle:(KamoContext *)ctx next:(KamoNext)next { next(); }
+- (BOOL)prepareToServe:(KamoApplication *)application error:(NSError **)error {
+    self.prepared++;
+    if (!self.ready && error) {
+        *error = [NSError errorWithDomain:@"test" code:1 userInfo:@{NSLocalizedDescriptionKey: @"SOMETHING is not set"}];
+    }
+    return self.ready;
+}
+@end
+
+KAMO_TEST(AppRefusesToServeWhenMiddlewareIsNotReady) {
+    KamoApplication *app = TestApp();
+    NSMutableString *errors = [NSMutableString string];
+    app.terminal = [KamoTerminal terminalWithOutput:^(NSString *text) {}
+                                              error:^(NSString *text) { [errors appendString:text]; }];
+    CoreTestUnreadyMiddleware *middleware = [CoreTestUnreadyMiddleware new];
+    [app use:middleware];
+    [app registerMiddleware:middleware named:@"again"];
+    [[app.router get:@"/" handler:^id(KamoContext *ctx) { return @"x"; }] middleware:@[middleware, @"again"]];
+
+    NSError *error = nil;
+    KTAssertFalse([app listenOnHost:@"127.0.0.1" port:0 error:&error]);
+    KTAssertEqualObjects(error.localizedDescription, @"SOMETHING is not set");
+    KTAssertEqual(middleware.prepared, 1);
+    KTAssertNil(app.server);
+    KTAssertEqual(([app runWithArguments:@[@"./app", @"serve", @"--host", @"127.0.0.1", @"--port", @"0"]]), 1);
+    KTAssertContains(errors, @"SOMETHING is not set");
+
+    middleware.ready = YES;
+    KTAssertTrue([app listenOnHost:@"127.0.0.1" port:0 error:&error]);
+    [app stop];
+}
+
+KAMO_TEST(AppHelpForOneCommandAndProgramName) {
+    KamoApplication *app = TestApp();
+    NSMutableString *output = [NSMutableString string], *errors = [NSMutableString string];
+    app.terminal = [KamoTerminal terminalWithOutput:^(NSString *text) { [output appendString:text]; }
+                                              error:^(NSString *text) { [errors appendString:text]; }];
+    [app registerCommand:@"db:wipe" summary:@"Wipe the database" usage:@"[--force]" handler:^int(KamoApplication *a, NSArray *args) {
+        return 9;
+    }];
+    [app registerCommand:@"cache:warm" summary:@"Warm the cache" usage:@"" handler:^int(KamoApplication *a, NSArray *args) {
+        return 0;
+    }];
+
+    KTAssertEqual(([app runWithArguments:@[@"./build/debug/app", @"help", @"db:wipe"]]), 0);
+    KTAssertEqualObjects(output, @"Description:\n  Wipe the database\n\nUsage:\n  ./build/debug/app db:wipe [--force]\n");
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[@"./build/debug/app", @"db:wipe", @"--help"]]), 0);
+    KTAssertEqualObjects(output, @"Description:\n  Wipe the database\n\nUsage:\n  ./build/debug/app db:wipe [--force]\n");
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[@"./app", @"help", @"cache:warm"]]), 0);
+    KTAssertContains(output, @"Usage:\n  ./app cache:warm\n");
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[@"./app", @"help", @"routes"]]), 0);
+    KTAssertContains(output, @"Usage:\n  ./app routes [-v|--verbose] [--json]\n");
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[@"/srv/blog/app", @"help"]]), 0);
+    KTAssertContains(output, @"Usage:\n  /srv/blog/app <command> [arguments]\n");
+    KTAssertEqual(([app runWithArguments:@[@"./app", @"help", @"db:wpie"]]), 2);
+    KTAssertContains(errors, @"Command \"db:wpie\" is not defined. Did you mean \"db:wipe\"?");
 }

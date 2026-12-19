@@ -31,6 +31,16 @@ static NSArray<NSString *> *KamoPathSegments(NSString *path) {
     return segments;
 }
 
+/// Splits a percent-encoded path, then decodes each segment: an encoded
+/// slash stays inside its segment.
+static NSArray<NSString *> *KamoDecodedPathSegments(NSString *rawPath) {
+    NSMutableArray *segments = [NSMutableArray array];
+    for (NSString *part in KamoPathSegments(rawPath ?: @"/")) {
+        [segments addObject:KamoPercentDecode(part, NO)];
+    }
+    return segments;
+}
+
 static NSString *KamoNormalizePattern(NSString *pattern) {
     NSArray *segments = KamoPathSegments(pattern ?: @"");
     return [@"/" stringByAppendingString:[segments componentsJoinedByString:@"/"]];
@@ -51,29 +61,42 @@ static NSString *KamoParamString(id value) {
 
 @interface KamoRouter ()
 @property (nonatomic, readonly) NSArray *currentGroups;
-- (void)invalidate;
+/// Runs `change` under the router lock and discards the compiled table, so a
+/// request rebuilding it never reads a route halfway through a change.
+- (void)changeRoutes:(NS_NOESCAPE void (^)(void))change;
 - (void)removeRoute:(KamoRoute *)route;
 @end
 
+// Routes and groups are configured at boot, but requests may already be
+// matching (and rebuilding the compiled table) on other threads: every
+// property a rebuild or a request reads is atomic and replaced, never mutated.
 @interface KamoRouteGroup ()
 @property (nonatomic, weak) KamoRouter *router;
-@property (nonatomic, copy) NSString *pathPrefix;
-@property (nonatomic, copy) NSString *namePrefix;
-@property (nonatomic, strong) NSMutableArray *groupMiddleware;
+@property (atomic, copy) NSString *pathPrefix;
+@property (atomic, copy) NSString *namePrefix;
+@property (atomic, copy) NSArray *groupMiddleware;
 @end
 
 @interface KamoRoute ()
 @property (nonatomic, weak) KamoRouter *router;
 @property (nonatomic, copy) NSString *basePattern;
-@property (nonatomic, copy) NSString *baseName;
+@property (atomic, copy) NSString *baseName;
 @property (nonatomic, copy) NSArray<KamoRouteGroup *> *groups;
-@property (nonatomic, strong) NSMutableArray *ownMiddleware;
-@property (nonatomic, strong) NSMutableDictionary<NSString *, NSRegularExpression *> *constraints;
-@property (nonatomic, copy) NSArray<KamoRouteSegment *> *segments;
+@property (atomic, copy) NSArray *ownMiddleware;
+@property (atomic, copy) NSDictionary<NSString *, NSRegularExpression *> *constraints;
 - (instancetype)initWithMethods:(NSArray<NSString *> *)methods
                         pattern:(NSString *)pattern
                          action:(nullable NSString *)action
                         handler:(nullable KamoHandler)handler;
+- (NSArray<KamoRouteSegment *> *)compiledSegments;
+@end
+
+/// A route as compiled into one router snapshot: immutable, so requests match
+/// against it without locks while routes keep changing.
+@interface KamoCompiledRoute : NSObject
+@property (nonatomic, strong) KamoRoute *route;
+@property (nonatomic, copy) NSArray<KamoRouteSegment *> *segments;
+@property (nonatomic, copy) NSDictionary<NSString *, NSRegularExpression *> *constraints;
 @end
 
 @interface KamoRouteMatch ()
@@ -95,8 +118,8 @@ static NSString *KamoParamString(id value) {
         _basePattern = [KamoNormalizePattern(pattern) copy];
         _action = [action copy];
         _handler = [handler copy];
-        _ownMiddleware = [NSMutableArray array];
-        _constraints = [NSMutableDictionary dictionary];
+        _ownMiddleware = @[];
+        _constraints = @{};
         _groups = @[];
         [self validatePattern];
     }
@@ -126,36 +149,48 @@ static NSString *KamoParamString(id value) {
 - (NSString *)pattern {
     NSString *prefix = @"";
     for (KamoRouteGroup *group in _groups) {
-        if (group.pathPrefix.length) prefix = KamoJoinPaths(prefix, group.pathPrefix);
+        NSString *groupPrefix = group.pathPrefix;
+        if (groupPrefix.length) prefix = KamoJoinPaths(prefix, groupPrefix);
     }
     return prefix.length ? KamoJoinPaths(prefix, _basePattern) : _basePattern;
 }
 
 - (NSString *)name {
-    if (_baseName == nil) return nil;
+    NSString *baseName = self.baseName;
+    if (baseName == nil) return nil;
     NSMutableString *name = [NSMutableString string];
     for (KamoRouteGroup *group in _groups) {
-        if (group.namePrefix.length) [name appendString:group.namePrefix];
+        NSString *namePrefix = group.namePrefix;
+        if (namePrefix.length) [name appendString:namePrefix];
     }
-    [name appendString:_baseName];
+    [name appendString:baseName];
     return name;
 }
 
 - (NSArray *)middleware {
     NSMutableArray *all = [NSMutableArray array];
     for (KamoRouteGroup *group in _groups) [all addObjectsFromArray:group.groupMiddleware];
-    [all addObjectsFromArray:_ownMiddleware];
+    [all addObjectsFromArray:self.ownMiddleware];
     return all;
 }
 
+// Without a router (not registered yet) there is nothing to synchronize with.
+static void KamoChangeRoutes(KamoRouter *router, NS_NOESCAPE void (^change)(void)) {
+    if (router) [router changeRoutes:change];
+    else change();
+}
+
 - (instancetype)as:(NSString *)name {
-    self.baseName = name;
-    [self.router invalidate];
+    KamoChangeRoutes(self.router, ^{
+        self.baseName = name;
+    });
     return self;
 }
 
 - (instancetype)middleware:(NSArray *)middleware {
-    [_ownMiddleware addObjectsFromArray:middleware ?: @[]];
+    KamoChangeRoutes(self.router, ^{
+        self.ownMiddleware = [self.ownMiddleware arrayByAddingObjectsFromArray:middleware ?: @[]];
+    });
     return self;
 }
 
@@ -167,13 +202,17 @@ static NSString *KamoParamString(id value) {
         [NSException raise:NSInvalidArgumentException
                     format:@"Route %@: invalid constraint for %@: %@", _basePattern, param, error.localizedDescription];
     }
-    _constraints[param] = re;
-    [self.router invalidate];
+    KamoChangeRoutes(self.router, ^{
+        NSMutableDictionary *constraints = [self.constraints mutableCopy];
+        constraints[param] = re;
+        self.constraints = constraints;
+    });
     return self;
 }
 
-/// Parses the full pattern into segments. Called when the router rebuilds its table.
-- (void)compile {
+/// Parses the full pattern into segments. Called when the router rebuilds its
+/// table; the result belongs to that table only.
+- (NSArray<KamoRouteSegment *> *)compiledSegments {
     NSMutableArray *segments = [NSMutableArray array];
     for (NSString *part in KamoPathSegments(self.pattern)) {
         KamoRouteSegment *segment = [KamoRouteSegment new];
@@ -192,13 +231,24 @@ static NSString *KamoParamString(id value) {
         }
         [segments addObject:segment];
     }
-    self.segments = segments;
+    return segments;
 }
 
 - (BOOL)acceptsMethod:(NSString *)method {
     if ([_methods containsObject:method]) return YES;
     return [method isEqualToString:@"HEAD"] && [_methods containsObject:@"GET"];
 }
+
+- (NSString *)description {
+    return [NSString stringWithFormat:@"<KamoRoute %@ %@%@>", [_methods componentsJoinedByString:@"|"],
+                                      self.pattern, self.name ? [@" " stringByAppendingString:self.name] : @""];
+}
+
+@end
+
+#pragma mark - KamoCompiledRoute
+
+@implementation KamoCompiledRoute
 
 - (BOOL)value:(NSString *)value satisfiesConstraintFor:(NSString *)param {
     NSRegularExpression *re = _constraints[param];
@@ -243,7 +293,7 @@ static NSString *KamoParamString(id value) {
 }
 
 /// Negative if the receiver is more specific than `other`.
-- (NSComparisonResult)compareSpecificity:(KamoRoute *)other {
+- (NSComparisonResult)compareSpecificity:(KamoCompiledRoute *)other {
     NSArray *a = _segments, *b = other.segments;
     NSUInteger n = MIN(a.count, b.count);
     for (NSUInteger i = 0; i < n; i++) {
@@ -252,11 +302,6 @@ static NSString *KamoParamString(id value) {
     }
     if (a.count == b.count) return NSOrderedSame;
     return a.count < b.count ? NSOrderedAscending : NSOrderedDescending;
-}
-
-- (NSString *)description {
-    return [NSString stringWithFormat:@"<KamoRoute %@ %@%@>", [_methods componentsJoinedByString:@"|"],
-                                      self.pattern, self.name ? [@" " stringByAppendingString:self.name] : @""];
 }
 
 @end
@@ -281,27 +326,31 @@ static NSString *KamoParamString(id value) {
 
 - (instancetype)init {
     if ((self = [super init])) {
-        _groupMiddleware = [NSMutableArray array];
+        _groupMiddleware = @[];
     }
     return self;
 }
 
 - (instancetype)prefix:(NSString *)prefix {
-    self.pathPrefix = KamoJoinPaths(self.pathPrefix ?: @"", prefix ?: @"");
-    [self.router invalidate];
+    KamoChangeRoutes(self.router, ^{
+        self.pathPrefix = KamoJoinPaths(self.pathPrefix ?: @"", prefix ?: @"");
+    });
     return self;
 }
 
 - (instancetype)as:(NSString *)namePrefix {
     NSString *prefix = namePrefix ?: @"";
     if (prefix.length && ![prefix hasSuffix:@"."]) prefix = [prefix stringByAppendingString:@"."];
-    self.namePrefix = [(self.namePrefix ?: @"") stringByAppendingString:prefix];
-    [self.router invalidate];
+    KamoChangeRoutes(self.router, ^{
+        self.namePrefix = [(self.namePrefix ?: @"") stringByAppendingString:prefix];
+    });
     return self;
 }
 
 - (instancetype)middleware:(NSArray *)middleware {
-    [_groupMiddleware addObjectsFromArray:middleware ?: @[]];
+    KamoChangeRoutes(self.router, ^{
+        self.groupMiddleware = [self.groupMiddleware arrayByAddingObjectsFromArray:middleware ?: @[]];
+    });
     return self;
 }
 
@@ -358,8 +407,8 @@ static NSString *KamoParamString(id value) {
 
 /// The compiled routes as of one change of the router. Immutable once published.
 @interface KamoRouterSnapshot : NSObject
-@property (nonatomic, copy) NSArray<KamoRoute *> *table;
-@property (nonatomic, copy) NSDictionary<NSString *, KamoRoute *> *namedRoutes;
+@property (nonatomic, copy) NSArray<KamoCompiledRoute *> *table;
+@property (nonatomic, copy) NSDictionary<NSString *, KamoCompiledRoute *> *namedRoutes;
 @end
 
 @implementation KamoRouterSnapshot
@@ -392,10 +441,14 @@ static NSString *KamoParamString(id value) {
     __atomic_store_n(&_snapshot, NULL, __ATOMIC_RELEASE);
 }
 
-- (void)invalidate {
+- (void)changeRoutes:(NS_NOESCAPE void (^)(void))change {
     [_lock lock];
-    [self discardSnapshot];
-    [_lock unlock];
+    @try {
+        change();
+    } @finally {
+        [self discardSnapshot];
+        [_lock unlock];
+    }
 }
 
 - (NSArray *)currentGroups {
@@ -416,13 +469,18 @@ static NSString *KamoParamString(id value) {
     current = _snapshot;
     if (current == NULL) {
         NSMutableDictionary *named = [NSMutableDictionary dictionary];
+        NSMutableArray *table = [NSMutableArray arrayWithCapacity:_routes.count];
         for (KamoRoute *route in _routes) {
-            [route compile];
+            KamoCompiledRoute *compiled = [KamoCompiledRoute new];
+            compiled.route = route;
+            compiled.segments = [route compiledSegments];
+            compiled.constraints = route.constraints;
+            [table addObject:compiled];
             NSString *name = route.name;
-            if (name.length && named[name] == nil) named[name] = route;
+            if (name.length && named[name] == nil) named[name] = compiled;
         }
         KamoRouterSnapshot *snapshot = [KamoRouterSnapshot new];
-        snapshot.table = _routes;
+        snapshot.table = table;
         snapshot.namedRoutes = named;
         [_snapshots addObject:snapshot];
         current = (__bridge void *)snapshot;
@@ -432,7 +490,7 @@ static NSString *KamoParamString(id value) {
     return (__bridge KamoRouterSnapshot *)current;
 }
 
-- (NSArray<KamoRoute *> *)table {
+- (NSArray<KamoCompiledRoute *> *)table {
     return [self currentSnapshot].table;
 }
 
@@ -527,56 +585,76 @@ static NSString *KamoParamString(id value) {
 #pragma mark Matching
 
 - (KamoRouteMatch *)match:(NSString *)method path:(NSString *)path methodNotAllowed:(BOOL *)methodNotAllowed {
+    return [self match:method segments:KamoPathSegments(path ?: @"/") methodNotAllowed:methodNotAllowed];
+}
+
+- (KamoRouteMatch *)match:(NSString *)method rawPath:(NSString *)rawPath methodNotAllowed:(BOOL *)methodNotAllowed {
+    return [self match:method segments:KamoDecodedPathSegments(rawPath) methodNotAllowed:methodNotAllowed];
+}
+
+- (KamoRouteMatch *)match:(NSString *)method segments:(NSArray<NSString *> *)parts
+         methodNotAllowed:(BOOL *)methodNotAllowed {
     if (methodNotAllowed) *methodNotAllowed = NO;
     NSString *upper = method.uppercaseString ?: @"";
-    NSArray *parts = KamoPathSegments(path ?: @"/");
 
-    KamoRoute *best = nil;
+    KamoCompiledRoute *best = nil;
     NSDictionary *bestParams = nil;
     BOOL pathMatched = NO;
-    for (KamoRoute *route in [self table]) {
-        NSDictionary *params = [route matchSegments:parts];
+    for (KamoCompiledRoute *compiled in [self table]) {
+        NSDictionary *params = [compiled matchSegments:parts];
         if (params == nil) continue;
         pathMatched = YES;
-        if (![route acceptsMethod:upper]) continue;
-        if (best == nil || [route compareSpecificity:best] == NSOrderedAscending) {
-            best = route;
+        if (![compiled.route acceptsMethod:upper]) continue;
+        if (best == nil || [compiled compareSpecificity:best] == NSOrderedAscending) {
+            best = compiled;
             bestParams = params;
         }
     }
-    if (best) return [[KamoRouteMatch alloc] initWithRoute:best params:bestParams];
+    if (best) return [[KamoRouteMatch alloc] initWithRoute:best.route params:bestParams];
     if (methodNotAllowed) *methodNotAllowed = pathMatched;
     return nil;
 }
 
 - (NSArray<NSString *> *)allowedMethodsForPath:(NSString *)path {
-    NSArray *parts = KamoPathSegments(path ?: @"/");
+    return [self allowedMethodsForSegments:KamoPathSegments(path ?: @"/")];
+}
+
+- (NSArray<NSString *> *)allowedMethodsForRawPath:(NSString *)rawPath {
+    return [self allowedMethodsForSegments:KamoDecodedPathSegments(rawPath)];
+}
+
+- (NSArray<NSString *> *)allowedMethodsForSegments:(NSArray<NSString *> *)parts {
     NSMutableSet *methods = [NSMutableSet set];
-    for (KamoRoute *route in [self table]) {
-        if ([route matchSegments:parts] == nil) continue;
-        [methods addObjectsFromArray:route.methods];
-        if ([route.methods containsObject:@"GET"]) [methods addObject:@"HEAD"];
+    for (KamoCompiledRoute *compiled in [self table]) {
+        if ([compiled matchSegments:parts] == nil) continue;
+        [methods addObjectsFromArray:compiled.route.methods];
+        if ([compiled.route.methods containsObject:@"GET"]) [methods addObject:@"HEAD"];
     }
     return [methods.allObjects sortedArrayUsingSelector:@selector(compare:)];
 }
 
 - (KamoRoute *)routeNamed:(NSString *)name {
-    return name ? [self currentSnapshot].namedRoutes[name] : nil;
+    return name ? [self currentSnapshot].namedRoutes[name].route : nil;
 }
 
 #pragma mark URLs
 
 - (NSString *)urlFor:(NSString *)name params:(NSDictionary<NSString *, id> *)params {
-    KamoRoute *route = name ? [self routeNamed:name] : nil;
+    KamoCompiledRoute *compiled = name ? [self currentSnapshot].namedRoutes[name] : nil;
+    KamoRoute *route = compiled.route;
     if (route == nil) {
         [NSException raise:NSInvalidArgumentException format:@"urlFor: no route named \"%@\"", name];
     }
     NSMutableDictionary *remaining = [params mutableCopy] ?: [NSMutableDictionary dictionary];
     NSMutableArray *parts = [NSMutableArray array];
 
-    for (KamoRouteSegment *segment in route.segments) {
-        id value = remaining[segment.value];
-        [remaining removeObjectForKey:segment.value];
+    for (KamoRouteSegment *segment in compiled.segments) {
+        id value = nil;
+        if (segment.kind != KamoSegmentStatic) {
+            // Only params consume values: /posts/:id keeps a "posts" key for the query.
+            value = remaining[segment.value];
+            [remaining removeObjectForKey:segment.value];
+        }
         BOOL missing = (value == nil || value == [NSNull null] || KamoParamString(value).length == 0);
         switch (segment.kind) {
             case KamoSegmentStatic:

@@ -13,6 +13,13 @@ typedef void (^KamoMiddlewareBlock)(KamoContext *ctx, KamoNext next);
 /// keep per-request state in the context, not in ivars.
 @protocol KamoMiddleware <NSObject>
 - (void)handle:(KamoContext *)ctx next:(KamoNext)next;
+@optional
+/// Called by -[KamoApplication listenOnHost:port:error:] before the server
+/// starts, for every middleware the application knows (global, named and
+/// route middleware). Return NO and fill `error` when the middleware cannot
+/// work (missing configuration...): the server then refuses to start instead
+/// of failing every request.
+- (BOOL)prepareToServe:(KamoApplication *)application error:(NSError **)error;
 @end
 
 /// Wraps a block as a middleware object.

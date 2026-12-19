@@ -27,4 +27,8 @@ void KamoLogInfo(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 void KamoLogWarn(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 void KamoLogError(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 
+/// `string` with control characters (CR, LF, ESC...) written as \xNN, for
+/// values from a request (paths) that must not forge or break log lines.
+NSString *KamoLogEscape(NSString *_Nullable string);
+
 NS_ASSUME_NONNULL_END

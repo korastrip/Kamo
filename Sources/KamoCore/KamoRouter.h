@@ -101,6 +101,13 @@ typedef id _Nullable (^KamoHandler)(KamoContext *ctx);
                               path:(NSString *)path
                   methodNotAllowed:(nullable BOOL *)methodNotAllowed;
 
+/// Same, for a path still percent-encoded (KamoRequest.rawPath): it is split
+/// on "/" first and each segment is decoded, so "/files/a%2Fb" matches
+/// "/files/:name" with name = "a/b". What the application uses.
+- (nullable KamoRouteMatch *)match:(NSString *)method
+                           rawPath:(NSString *)rawPath
+                  methodNotAllowed:(nullable BOOL *)methodNotAllowed;
+
 /// Builds a URL from a named route; values are percent-encoded. Extra params
 /// that are not in the pattern go to the query string. Raises
 /// NSInvalidArgumentException for an unknown name or a missing param.
@@ -109,6 +116,7 @@ typedef id _Nullable (^KamoHandler)(KamoContext *ctx);
 /// Methods accepted by the routes whose pattern matches `path`, sorted
 /// ("GET", "HEAD", "POST"...). Empty if nothing matches. Used for 405 Allow.
 - (NSArray<NSString *> *)allowedMethodsForPath:(NSString *)path;
+- (NSArray<NSString *> *)allowedMethodsForRawPath:(NSString *)rawPath;
 
 /// The route registered under `name` (after group name prefixes), or nil.
 - (nullable KamoRoute *)routeNamed:(NSString *)name;

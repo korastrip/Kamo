@@ -303,6 +303,17 @@ Without Docker:
    `APP_KEY` and a `PORT`, under systemd.
 3. Put Caddy in front for TLS: `example.com { reverse_proxy 127.0.0.1:3333 }`.
 
+Without an `APP_KEY`, a production app refuses to start (exit code 1) instead
+of answering 500 to every request. Server limits come from the environment
+(or `.env`), or from the matching `KamoApplication` properties set at boot:
+
+| Variable | Default | Property |
+|---|---|---|
+| `MAX_BODY_SIZE` | `10485760` (10 MiB); larger bodies get 413 | `app.maxBodySize` |
+| `MAX_HEADER_SIZE` | `65536`; larger request line + headers get 431 | `app.maxHeaderSize` |
+| `KEEP_ALIVE_TIMEOUT` | `5` seconds an idle keep-alive connection stays open | `app.keepAliveTimeout` |
+| `READ_TIMEOUT` | `30` seconds to receive a started request, else 408 | `app.readTimeout` |
+
 ## Documentation
 
 - [Architecture and conventions](docs/ARCHITECTURE.md)

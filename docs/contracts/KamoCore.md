@@ -25,11 +25,13 @@ int main(int argc, const char *argv[]) {
 | `app.viewRenderer` | `id<KamoViewRenderer>` (set by KamoView). |
 | `app.viewGlobals` | Data merged into every view. Fill at boot only. |
 | `app.errorHandler` | `BOOL (^)(ctx, status, exception)`: return YES if you wrote the response. |
+| `app.maxBodySize` / `app.maxHeaderSize` / `app.keepAliveTimeout` / `app.readTimeout` | Server limits handed to KamoServer by `listenOnHost:`. Defaults from `MAX_BODY_SIZE` (10 MiB), `MAX_HEADER_SIZE` (64 KiB), `KEEP_ALIVE_TIMEOUT` (5 s), `READ_TIMEOUT` (30 s). Set at boot. |
 | `app.poweredBy` | `X-Powered-By` value sent with every response (default `"Kamo"`); `nil` or `@""` sends none. Set at boot: `listenOnHost:` hands it to the server. A response can set its own `X-Powered-By` header. |
 | `setService:forKey:` / `serviceForKey:` | Thread-safe registry for shared services. |
 | `handleRequest:` / `handleRequest:response:` | Full pipeline, synchronous. Tests call it directly. Sets `response.request`. |
-| `listenOnHost:port:error:` / `stop` / `server` | Non-blocking server (KamoServer). |
+| `listenOnHost:port:error:` / `stop` / `server` | Non-blocking server (KamoServer). First calls `prepareToServe:error:` on every middleware that implements it (KamoMiddleware, optional); a NO is returned as is and nothing starts, so `serve` prints `Cannot start the server on host:port: <reason>` and exits 1 (KamoSessionMiddleware without `APP_KEY` in production). |
 | `registerCommand:summary:handler:` | `./app <name> args...`; handler gets the args after the name, returns the exit code. |
+| `registerCommand:summary:usage:handler:` | Same, with the arguments its help shows (`@"[--seed] [--force]"`, `@""` for none; `nil` shows `[arguments...]`). |
 | `app.terminal` | `KamoTerminal` for command output (default `+processTerminal`); swap it in tests to capture output. |
 | `runWithArguments:` | See commands below. |
 
@@ -40,6 +42,7 @@ int main(int argc, const char *argv[]) {
 ./app serve [--host h] [--port p]  same (--host=h / --port=p work too)
 ./app routes [-v] [--json]         route list (Laravel route:list style)
 ./app help [--raw]                 built-ins + registered commands, by namespace
+./app help <command>               that command's help (= ./app <command> --help)
 ./app <registered> [args...]       runs it; exit code returned (exception -> 1)
 ./app <command> --help             that command's description and usage
 ```
@@ -47,7 +50,8 @@ int main(int argc, const char *argv[]) {
 `-h` or `--help` among a command's arguments (before `--`) prints
 `Description:` (its summary) and `Usage:` (`./app routes [-v|--verbose]
 [--json]`, `./app serve [--host <h>] [--port <p>]`, `./app <registered>
-[arguments...]`) and returns 0 without running it. Run by `kamo`
+<its usage>`) and returns 0 without running it. The program name is the one
+it was started with (`./build/debug/app`, `./app`...). Run by `kamo`
 (environment `KAMO_CLI=1`), the usage line says `kamo <command>`.
 `./app --help` is `./app help`.
 
@@ -141,7 +145,8 @@ Error rendering order:
 
 1. object conforming to `KamoSelfRenderingException` -> `[e renderInContext:ctx]`,
    nothing else touches the response.
-2. `KamoHTTPException` -> status from the exception.
+2. `KamoHTTPException` -> status from the exception; a 5xx one is logged with
+   `KamoLogError` (`GET /path -> 500 <message>`).
 3. anything else (any `NSException` or thrown object) -> 500, logged with `KamoLogError`.
 
 Then `app.errorHandler` (if it returns YES, done), else the default:
@@ -180,7 +185,11 @@ Then `app.errorHandler` (if it returns YES, done), else the default:
   even if `GET /posts/create` exists.
 - Trailing and repeated slashes are ignored; paths are case-sensitive; HEAD
   matches GET routes.
-- Params come from `request.path`, which KamoHTTP has already percent-decoded.
+- The application matches `request.rawPath`: it is split on `/` first, then
+  each segment is percent-decoded, so a param can hold a slash
+  (`urlFor` gives `/files/a%2Fb`, which matches `/files/:name` with `a/b`).
+  `match:path:` (an already decoded path) is kept; `match:rawPath:` and
+  `allowedMethodsForRawPath:` are what the application calls.
 - Groups are applied after the fact and nest: prefixes and name prefixes
   compose outer -> inner, middleware runs outer -> inner -> route.
 - `route.middleware` returns the effective list (group middleware first).
@@ -188,7 +197,8 @@ Then `app.errorHandler` (if it returns YES, done), else the default:
   `registerMiddleware:named:`; an unknown name gives a 500 that names it.
 - Resources: `index create store show edit update(PUT+PATCH) destroy`, named
   `posts.index`..., param `:id`.
-- `urlFor:params:` percent-encodes values, puts extra params in a sorted query
+- `urlFor:params:` percent-encodes values, puts extra params (any key that is
+  not a `:param` or `*` of the pattern, even one named like a static segment) in a sorted query
   string (`KamoBuildQueryString`), raises `NSInvalidArgumentException` for an
   unknown name or missing required param. `*` accepts a string or an array.
 - Additive: `allowedMethodsForPath:`, `routeNamed:`, `routes`.

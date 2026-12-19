@@ -135,3 +135,7 @@ my-app/
 | `SESSION_MAX_AGE` | see KamoSecurity docs    | KamoSecurity session lifetime (seconds) |
 | `SESSION_COOKIE_SECURE` | `true` in production | KamoSecurity session cookie Secure flag |
 | `HASH_ITERATIONS` | `600000`                 | KamoSecurity PBKDF2 cost |
+| `MAX_BODY_SIZE`   | `10485760` (10 MiB)      | KamoApplication -> KamoServer (413 above) |
+| `MAX_HEADER_SIZE` | `65536`                  | KamoApplication -> KamoServer (431 above) |
+| `KEEP_ALIVE_TIMEOUT` | `5` (seconds)         | KamoApplication -> KamoServer idle keep-alive |
+| `READ_TIMEOUT`    | `30` (seconds)           | KamoApplication -> KamoServer (408 after) |

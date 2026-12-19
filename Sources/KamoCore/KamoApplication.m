@@ -30,6 +30,7 @@ static NSString *KamoEscapeHTML(NSString *string) {
 @interface KamoCommand : NSObject
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *summary;
+@property (nonatomic, copy, nullable) NSString *usage;
 @property (nonatomic, copy) KamoCommandHandler handler;
 @end
 
@@ -80,6 +81,14 @@ static void KamoPrintException(id exception) {
         _commands = [NSMutableDictionary dictionary];
         _terminal = [KamoTerminal processTerminal];
         _poweredBy = @"Kamo";
+        NSInteger maxBody = [_env integer:@"MAX_BODY_SIZE" default:10 * 1024 * 1024];
+        NSInteger maxHeader = [_env integer:@"MAX_HEADER_SIZE" default:64 * 1024];
+        NSInteger keepAlive = [_env integer:@"KEEP_ALIVE_TIMEOUT" default:5];
+        NSInteger readTimeout = [_env integer:@"READ_TIMEOUT" default:30];
+        _maxBodySize = maxBody > 0 ? (NSUInteger)maxBody : 10 * 1024 * 1024;
+        _maxHeaderSize = maxHeader > 0 ? (NSUInteger)maxHeader : 64 * 1024;
+        _keepAliveTimeout = keepAlive > 0 ? keepAlive : 5;
+        _readTimeout = readTimeout > 0 ? readTimeout : 30;
     }
     return self;
 }
@@ -210,10 +219,10 @@ static void KamoPrintException(id exception) {
 - (void)dispatchRoute:(KamoContext *)ctx {
     KamoRequest *request = ctx.request;
     BOOL notAllowed = NO;
-    KamoRouteMatch *match = [_router match:request.method path:request.path methodNotAllowed:&notAllowed];
+    KamoRouteMatch *match = [_router match:request.method rawPath:request.rawPath methodNotAllowed:&notAllowed];
     if (match == nil) {
         if (notAllowed) {
-            NSArray *allowed = [_router allowedMethodsForPath:request.path];
+            NSArray *allowed = [_router allowedMethodsForRawPath:request.rawPath];
             [ctx.response header:@"Allow" value:[allowed componentsJoinedByString:@", "]];
             @throw [KamoHTTPException exceptionWithStatus:405
                                                   message:[NSString stringWithFormat:@"Method %@ is not allowed for %@", request.method, request.path]];
@@ -318,10 +327,15 @@ static void KamoPrintException(id exception) {
         if (!httpException) {
             NSString *name = [exception isKindOfClass:[NSException class]] ? [exception name] : NSStringFromClass([exception class]);
             NSString *reason = [exception isKindOfClass:[NSException class]] ? [exception reason] : [exception description];
-            KamoLogError(@"%@ %@ -> 500 %@: %@", ctx.request.method, ctx.request.path, name, reason);
+            KamoLogError(@"%@ %@ -> 500 %@: %@", KamoLogEscape(ctx.request.method),
+                         KamoLogEscape(ctx.request.rawPath), name, reason);
             if ([exception isKindOfClass:[NSException class]]) {
                 KamoLogDebug(@"%@", [[exception callStackSymbols] componentsJoinedByString:@"\n"]);
             }
+        } else if (status >= 500) {
+            // A 5xx abort is a server fault too (a template error in production...).
+            KamoLogError(@"%@ %@ -> %ld %@", KamoLogEscape(ctx.request.method), KamoLogEscape(ctx.request.rawPath), (long)status,
+                         [(KamoHTTPException *)exception reason] ?: KamoHTTPReasonPhrase(status));
         }
 
         response.body = nil;
@@ -415,7 +429,52 @@ static void KamoPrintException(id exception) {
 
 #pragma mark Server
 
+// Global, named and route middleware objects, each once.
+- (NSArray<id<KamoMiddleware>> *)allMiddleware {
+    NSMutableArray *all = [NSMutableArray array];
+    [_lock lock];
+    [all addObjectsFromArray:_globalMiddleware];
+    [all addObjectsFromArray:_namedMiddleware.allValues];
+    [_lock unlock];
+    for (KamoRoute *route in _router.routes) {
+        for (id entry in route.middleware) {
+            if (![entry isKindOfClass:[NSString class]]) [all addObject:entry];
+        }
+    }
+    NSMutableArray *unique = [NSMutableArray array];
+    for (id middleware in all) {
+        if ([unique indexOfObjectIdenticalTo:middleware] == NSNotFound) [unique addObject:middleware];
+    }
+    return unique;
+}
+
+- (BOOL)prepareMiddlewareToServe:(NSError **)error {
+    for (id middleware in [self allMiddleware]) {
+        if (![middleware respondsToSelector:@selector(prepareToServe:error:)]) continue;
+        NSError *failure = nil;
+        BOOL ready = NO;
+        @try {
+            ready = [middleware prepareToServe:self error:&failure];
+        } @catch (id exception) {
+            NSString *reason = [exception isKindOfClass:[NSException class]] ? [exception reason] : [exception description];
+            failure = [NSError errorWithDomain:@"KamoApplicationErrorDomain" code:1
+                                      userInfo:@{NSLocalizedDescriptionKey: reason ?: @"middleware failed to start"}];
+        }
+        if (!ready) {
+            if (error) {
+                *error = failure ?: [NSError errorWithDomain:@"KamoApplicationErrorDomain" code:1
+                                                    userInfo:@{NSLocalizedDescriptionKey:
+                                                                   [NSString stringWithFormat:@"%@ cannot start",
+                                                                    NSStringFromClass([middleware class])]}];
+            }
+            return NO;
+        }
+    }
+    return YES;
+}
+
 - (BOOL)listenOnHost:(NSString *)host port:(uint16_t)port error:(NSError **)error {
+    if (![self prepareMiddlewareToServe:error]) return NO;
     __weak KamoApplication *weakSelf = self;
     KamoServer *server = [[KamoServer alloc] initWithHandler:^(KamoRequest *request, KamoResponse *response) {
         KamoApplication *app = weakSelf;
@@ -427,6 +486,10 @@ static void KamoPrintException(id exception) {
         [app handleRequest:request response:response];
     }];
     server.poweredBy = self.poweredBy;
+    server.maxBodySize = self.maxBodySize;
+    server.maxHeaderSize = self.maxHeaderSize;
+    server.keepAliveTimeout = self.keepAliveTimeout;
+    server.readTimeout = self.readTimeout;
     if (![server startOnHost:host port:port error:error]) return NO;
     [_lock lock];
     _server = server;
@@ -446,10 +509,16 @@ static void KamoPrintException(id exception) {
 #pragma mark Commands
 
 - (void)registerCommand:(NSString *)name summary:(NSString *)summary handler:(KamoCommandHandler)handler {
+    [self registerCommand:name summary:summary usage:nil handler:handler];
+}
+
+- (void)registerCommand:(NSString *)name summary:(NSString *)summary usage:(NSString *)usage
+                handler:(KamoCommandHandler)handler {
     if (name.length == 0 || handler == nil) return;
     KamoCommand *command = [KamoCommand new];
     command.name = name;
     command.summary = summary ?: @"";
+    command.usage = usage;
     command.handler = handler;
     [_lock lock];
     _commands[name] = command;
@@ -482,55 +551,39 @@ static BOOL KamoWantsHelp(NSArray<NSString *> *arguments) {
     KamoTerminal *t = self.terminal;
     NSMutableString *help = [NSMutableString string];
     [help appendFormat:@"%@\n  %@\n\n", [t yellow:@"Description:"], summary.length ? summary : name];
-    [help appendFormat:@"%@\n  %@ %@ %@\n", [t yellow:@"Usage:"], program, name, usage];
+    [help appendFormat:@"%@\n  %@ %@%@%@\n", [t yellow:@"Usage:"], program, name, usage.length ? @" " : @"", usage];
     [t write:help];
 }
 
-- (int)dispatchArguments:(NSArray<NSString *> *)arguments {
-    NSArray *args = arguments.count > 1 ? [arguments subarrayWithRange:NSMakeRange(1, arguments.count - 1)] : @[];
-    NSString *name = args.firstObject;
-    // Run by kamo (forwarded commands): point to kamo's commands, not the binary.
-    BOOL underKamo = getenv("KAMO_CLI") != NULL;
-    NSString *program = [arguments.firstObject lastPathComponent] ?: @"app";
-    NSString *invocation = underKamo ? @"kamo" : [@"./" stringByAppendingString:program];
+// Built-in commands: summary and usage for `<command> --help`.
+static NSDictionary<NSString *, NSArray<NSString *> *> *KamoBuiltinCommandHelp(void) {
+    return @{
+        @"serve": @[@"Start the HTTP server (the default command)", @"[--host <h>] [--port <p>]"],
+        @"routes": @[@"List the registered routes (-v: with their middleware)", @"[-v|--verbose] [--json]"],
+        @"help": @[@"List the commands, or show one command's help", @"[<command>] [--raw]"],
+    };
+}
 
-    if ([name isEqualToString:@"--help"]) name = @"help";
-    if (name == nil || [name hasPrefix:@"--"]) return [self serveWithOptions:args];
-    NSArray *rest = [args subarrayWithRange:NSMakeRange(1, args.count - 1)];
-
-    if ([name isEqualToString:@"serve"]) {
-        if (KamoWantsHelp(rest)) {
-            [self printHelpForCommand:name summary:@"Start the HTTP server (the default command)"
-                                usage:@"[--host <h>] [--port <p>]" program:invocation];
-            return 0;
-        }
-        return [self serveWithOptions:rest];
+// Prints `name`'s help. NO if there is no such command.
+- (BOOL)printHelpForCommandNamed:(NSString *)name invocation:(NSString *)invocation {
+    NSArray<NSString *> *builtin = KamoBuiltinCommandHelp()[name];
+    if (builtin) {
+        [self printHelpForCommand:name summary:builtin[0] usage:builtin[1] program:invocation];
+        return YES;
     }
-    if ([name isEqualToString:@"routes"]) {
-        if (KamoWantsHelp(rest)) {
-            [self printHelpForCommand:name summary:@"List the registered routes (-v: with their middleware)"
-                                usage:@"[-v|--verbose] [--json]" program:invocation];
-            return 0;
-        }
-        return [self printRoutes:rest];
-    }
-    if ([name isEqualToString:@"help"] || [name isEqualToString:@"-h"] || [name isEqualToString:@"list"]) {
-        [self printHelp:program raw:[rest containsObject:@"--raw"]];
-        return 0;
-    }
-
     [_lock lock];
     KamoCommand *command = _commands[name];
+    [_lock unlock];
+    if (command == nil) return NO;
+    [self printHelpForCommand:name summary:command.summary
+                        usage:command.usage ?: @"[arguments...]" program:invocation];
+    return YES;
+}
+
+- (int)reportUnknownCommand:(NSString *)name invocation:(NSString *)invocation underKamo:(BOOL)underKamo {
+    [_lock lock];
     NSArray *names = [_commands.allKeys arrayByAddingObjectsFromArray:@[@"serve", @"routes", @"help"]];
     [_lock unlock];
-    if (command) {
-        if (KamoWantsHelp(rest)) {
-            [self printHelpForCommand:name summary:command.summary usage:@"[arguments...]" program:invocation];
-            return 0;
-        }
-        return command.handler(self, rest);
-    }
-
     NSArray<NSString *> *suggestions = KamoTerminalSuggestions(name, names);
     NSMutableString *message = [NSMutableString stringWithFormat:@"Command \"%@\" is not defined.", name];
     if (suggestions.count == 1) {
@@ -546,6 +599,61 @@ static BOOL KamoWantsHelp(NSArray<NSString *> *arguments) {
     return 2;
 }
 
+- (int)dispatchArguments:(NSArray<NSString *> *)arguments {
+    NSArray *args = arguments.count > 1 ? [arguments subarrayWithRange:NSMakeRange(1, arguments.count - 1)] : @[];
+    NSString *name = args.firstObject;
+    // Run by kamo (forwarded commands): point to kamo's commands, not the binary.
+    // Otherwise show the program as it was started (./build/debug/app...).
+    BOOL underKamo = getenv("KAMO_CLI") != NULL;
+    NSString *invocation = underKamo ? @"kamo" : (arguments.firstObject.length ? arguments.firstObject : @"./app");
+
+    if ([name isEqualToString:@"--help"]) name = @"help";
+    if (name == nil || [name hasPrefix:@"--"]) return [self serveWithOptions:args];
+    NSArray *rest = [args subarrayWithRange:NSMakeRange(1, args.count - 1)];
+
+    if ([name isEqualToString:@"serve"]) {
+        if (KamoWantsHelp(rest)) {
+            [self printHelpForCommandNamed:name invocation:invocation];
+            return 0;
+        }
+        return [self serveWithOptions:rest];
+    }
+    if ([name isEqualToString:@"routes"]) {
+        if (KamoWantsHelp(rest)) {
+            [self printHelpForCommandNamed:name invocation:invocation];
+            return 0;
+        }
+        return [self printRoutes:rest];
+    }
+    if ([name isEqualToString:@"help"] || [name isEqualToString:@"-h"] || [name isEqualToString:@"list"]) {
+        NSString *topic = nil;
+        for (NSString *argument in rest) {
+            if (![argument hasPrefix:@"-"]) {
+                topic = argument;
+                break;
+            }
+        }
+        if (topic) {
+            if ([self printHelpForCommandNamed:topic invocation:invocation]) return 0;
+            return [self reportUnknownCommand:topic invocation:invocation underKamo:underKamo];
+        }
+        [self printHelp:invocation raw:[rest containsObject:@"--raw"]];
+        return 0;
+    }
+
+    [_lock lock];
+    KamoCommand *command = _commands[name];
+    [_lock unlock];
+    if (command) {
+        if (KamoWantsHelp(rest)) {
+            [self printHelpForCommandNamed:name invocation:invocation];
+            return 0;
+        }
+        return command.handler(self, rest);
+    }
+    return [self reportUnknownCommand:name invocation:invocation underKamo:underKamo];
+}
+
 static NSString *KamoCommandNamespace(NSString *name) {
     NSRange colon = [name rangeOfString:@":"];
     return colon.location == NSNotFound ? @"" : [name substringToIndex:colon.location];
@@ -554,7 +662,7 @@ static NSString *KamoCommandNamespace(NSString *name) {
 // Artisan-style: commands without a namespace first, then one block per
 // namespace. --raw prints "name<TAB>summary" for the registered commands
 // only (what `kamo list` reads).
-- (void)printHelp:(NSString *)program raw:(BOOL)raw {
+- (void)printHelp:(NSString *)invocation raw:(BOOL)raw {
     KamoTerminal *t = self.terminal;
     NSMutableDictionary<NSString *, NSString *> *summaries = [NSMutableDictionary dictionary];
     [_lock lock];
@@ -568,7 +676,7 @@ static NSString *KamoCommandNamespace(NSString *name) {
     }
     summaries[@"serve"] = @"Start the HTTP server (default) [--host h] [--port p]";
     summaries[@"routes"] = @"List the registered routes [-v] [--json]";
-    summaries[@"help"] = @"Show this help";
+    summaries[@"help"] = @"Show this help, or a command's help [<command>]";
 
     NSArray<NSString *> *names = [summaries.allKeys sortedArrayUsingSelector:@selector(compare:)];
     NSUInteger width = 0;
@@ -578,7 +686,7 @@ static NSString *KamoCommandNamespace(NSString *name) {
         if (![namespaces containsObject:KamoCommandNamespace(name)]) [namespaces addObject:KamoCommandNamespace(name)];
     }
     NSMutableString *help = [NSMutableString string];
-    [help appendFormat:@"%@\n  ./%@ <command> [arguments]\n\n%@\n", [t yellow:@"Usage:"], program, [t yellow:@"Available commands:"]];
+    [help appendFormat:@"%@\n  %@ <command> [arguments]\n\n%@\n", [t yellow:@"Usage:"], invocation, [t yellow:@"Available commands:"]];
     for (NSString *ns in namespaces) {
         if (ns.length) [help appendFormat:@" %@\n", [t yellow:ns]];
         for (NSString *name in names) {
