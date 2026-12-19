@@ -418,3 +418,36 @@ KAMO_TEST(SessionMissingAppKeyInProductionFailsOnFirstRequestOnly) {
         [KamoEncrypter setDefaultEncrypter:nil];
     }
 }
+
+KAMO_TEST(SessionMissingAppKeyInProductionRefusesToServe) {
+    KamoEnv *env = [KamoEnv sharedEnv];
+    NSString *savedEnv = [env get:@"KAMO_ENV"], *savedKey = [env get:@"APP_KEY"];
+    [env set:@"KAMO_ENV" value:@"production"];
+    [env set:@"APP_KEY" value:nil];
+    [KamoEncrypter setDefaultEncrypter:nil];
+    @try {
+        KamoApplication *app = [KamoApplication new];
+        NSMutableString *errors = [NSMutableString string];
+        app.terminal = [KamoTerminal terminalWithOutput:^(NSString *text) {}
+                                                  error:^(NSString *text) { [errors appendString:text]; }];
+        [app registerMiddleware:[KamoSessionMiddleware middleware] named:@"session"];
+        [app.router get:@"/" handler:^id(KamoContext *ctx) { return @"x"; }];
+
+        NSError *error = nil;
+        KTAssertFalse([app listenOnHost:@"127.0.0.1" port:0 error:&error]);
+        KTAssertContains(error.localizedDescription, @"APP_KEY is not set");
+        KTAssertNil(app.server);
+        // serve exits non-zero with the reason, without blocking.
+        KTAssertEqual(([app runWithArguments:@[@"./app", @"serve", @"--host", @"127.0.0.1", @"--port", @"0"]]), 1);
+        KTAssertContains(errors, @"APP_KEY is not set");
+
+        // A valid key: the server starts.
+        [env set:@"APP_KEY" value:@"base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="];
+        KTAssertTrue([app listenOnHost:@"127.0.0.1" port:0 error:&error]);
+        [app stop];
+    } @finally {
+        [env set:@"KAMO_ENV" value:savedEnv];
+        [env set:@"APP_KEY" value:savedKey];
+        [KamoEncrypter setDefaultEncrypter:nil];
+    }
+}

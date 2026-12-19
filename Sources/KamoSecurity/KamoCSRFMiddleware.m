@@ -17,6 +17,18 @@ NSString *KamoCSRFToken(KamoContext *ctx) {
     return token;
 }
 
+void KamoCSRFRegenerateToken(KamoContext *ctx) {
+    KamoSession *session = ctx.session;
+    if (!session) return;
+    [session remove:KamoCSRFSessionKey];
+    if (ctx.locals[@"csrfToken"] == nil && ctx.locals[@"csrfField"] == nil) return;
+    NSString *token = KamoCSRFToken(ctx);
+    id previous = ctx.locals[@"csrfField"];
+    NSString *fieldName = [previous isKindOfClass:[KamoCSRFField class]] ? [previous fieldName] : @"_csrf";
+    ctx.locals[@"csrfToken"] = token;
+    ctx.locals[@"csrfField"] = [[KamoCSRFField alloc] initWithToken:token fieldName:fieldName];
+}
+
 static NSString *KamoEscapeAttribute(NSString *value) {
     NSMutableString *out = [NSMutableString stringWithCapacity:value.length];
     for (NSUInteger i = 0; i < value.length; i++) {
@@ -38,15 +50,20 @@ static NSString *KamoEscapeAttribute(NSString *value) {
 KAMO_UNAVAILABLE_INIT
 
 - (instancetype)initWithToken:(NSString *)token {
+    return [self initWithToken:token fieldName:@"_csrf"];
+}
+
+- (instancetype)initWithToken:(NSString *)token fieldName:(NSString *)fieldName {
     if ((self = [super init])) {
         _token = [token copy];
+        _fieldName = fieldName.length ? [fieldName copy] : @"_csrf";
     }
     return self;
 }
 
 - (NSString *)renderHTML {
-    return [NSString stringWithFormat:@"<input type=\"hidden\" name=\"_csrf\" value=\"%@\">",
-            KamoEscapeAttribute(_token)];
+    return [NSString stringWithFormat:@"<input type=\"hidden\" name=\"%@\" value=\"%@\">",
+            KamoEscapeAttribute(_fieldName), KamoEscapeAttribute(_token)];
 }
 
 - (NSString *)description {
@@ -122,7 +139,7 @@ static BOOL KamoHasBearer(KamoRequest *request) {
 
     NSString *token = KamoCSRFToken(ctx);
     ctx.locals[@"csrfToken"] = token;
-    ctx.locals[@"csrfField"] = [[KamoCSRFField alloc] initWithToken:token];
+    ctx.locals[@"csrfField"] = [[KamoCSRFField alloc] initWithToken:token fieldName:_fieldName];
     next();
 }
 

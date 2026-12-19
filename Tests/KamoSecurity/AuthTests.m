@@ -234,3 +234,46 @@ KAMO_TEST(BlockUserProvider) {
     KTAssertFalse(token.expired);
     KTAssertEqualObjects(token.userIdentifier, @7);
 }
+
+// The example blog's /api setup: CSRF-exempt, so its routes must not accept
+// the session cookie, or a cross-site form could post with it.
+KAMO_TEST(AuthTokenOnlyRoutesIgnoreTheSessionCookie) {
+    KamoHash *hasher = KSFastHasher();
+    KSUserStore *users = [KSUserStore new];
+    [users addUserWithEmail:@"ann@example.com" password:@"pw" hasher:hasher];
+    KamoApplication *app = [KamoApplication new];
+    app.debug = NO;
+    [app use:[[KamoSessionMiddleware alloc] initWithConfig:KSSessionConfig(nil)]];
+    KamoCSRFMiddleware *csrf = [KamoCSRFMiddleware middleware];
+    csrf.exceptPaths = @[@"/api/*"];
+    [app use:csrf];
+    KamoAuthMiddleware *auth = [KamoAuthMiddleware middlewareWithProvider:users];
+    auth.hasher = hasher;
+    [app use:auth];
+    KamoRequireAuthMiddleware *apiAuth = [KamoRequireAuthMiddleware middleware];
+    apiAuth.guards = @[KamoAuthGuardToken];
+    [app registerMiddleware:apiAuth named:@"api.auth"];
+    [app.router get:@"/form" handler:^id(KamoContext *ctx) { return ctx.locals[@"csrfToken"]; }];
+    [app.router post:@"/login" handler:^id(KamoContext *ctx) {
+        return [ctx.auth attemptWithUID:@"ann@example.com" password:@"pw"] ? @"in" : @"out";
+    }];
+    [app.router post:@"/tokens" handler:^id(KamoContext *ctx) {
+        return [ctx.auth createAccessTokenForUser:ctx.auth.user name:@"api" lifetime:3600 error:NULL].value;
+    }];
+    [[app.router post:@"/api/posts" handler:^id(KamoContext *ctx) { return @"created"; }] middleware:@[@"api.auth"]];
+
+    KSCookieJar *jar = [KSCookieJar new];
+    NSString *csrfToken = KSBody(KSSend(app, jar, @"GET", @"/form", nil, nil));
+    KTAssertEqualObjects(KSBody(KSSend(app, jar, @"POST", @"/login", @{@"X-CSRF-Token": csrfToken}, nil)), @"in");
+    csrfToken = KSBody(KSSend(app, jar, @"GET", @"/form", nil, nil));
+    NSString *token = KSBody(KSSend(app, jar, @"POST", @"/tokens", @{@"X-CSRF-Token": csrfToken}, nil));
+
+    // A cross-site form: the browser sends the cookie, no CSRF token, no bearer.
+    KamoResponse *res = KSSend(app, jar, @"POST", @"/api/posts", nil, @"title=pwned");
+    KTAssertEqual(res.statusCode, 302);
+    KTAssertEqualObjects([res headerValue:@"Location"], @"/login");
+    res = KSSend(app, jar, @"POST", @"/api/posts", @{@"Accept": @"application/json"}, @"title=pwned");
+    KTAssertEqual(res.statusCode, 401);
+    res = KSSend(app, nil, @"POST", @"/api/posts", @{@"Authorization": [@"Bearer " stringByAppendingString:token]}, nil);
+    KTAssertEqualObjects(KSBody(res), @"created");
+}

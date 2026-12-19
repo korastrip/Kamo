@@ -15,9 +15,11 @@ Everything that signs or encrypts derives its keys from `APP_KEY`:
 `+[KamoEncrypter defaultEncrypter]` reads it from `[KamoEnv sharedEnv]` on
 first use. Missing key: **raises in production**; in development/test it logs a
 warning and uses an ephemeral random key (sessions die on restart).
-KamoSessionMiddleware resolves the key on its first request, not when it is
+KamoSessionMiddleware resolves the key when the server starts, not when it is
 created, so app commands (`help`, `migration:run`...) run without APP_KEY; in
-production without a key every request answers 500 and the log says why.
+production without a valid key the server refuses to start: `serve` prints
+`Cannot start the server on <host>:<port>: APP_KEY is not set...` and exits 1
+(`-listenOnHost:port:error:` returns NO with that error).
 
 Two keys are derived with HKDF-SHA256 (salt `kamo`, info `kamo:encrypt` /
 `kamo:sign`). Every encrypt/sign call takes a `purpose` string mixed into the
@@ -185,11 +187,14 @@ it as the `_csrf` form/JSON field or the `X-CSRF-Token` header; mismatch -> 403
 requests with an `Authorization: Bearer` header.
 
 The token is created on the first request that goes through the middleware,
-so every visitor gets a session cookie once CSRF protection is on.
+so every visitor gets a session cookie once CSRF protection is on. It is
+replaced on login and logout (with the session id); after your own
+`[ctx.session regenerate]`, call `KamoCSRFRegenerateToken(ctx)`.
 
 View locals: `csrfToken` (NSString) and `csrfField` (KamoCSRFField, a
-KamoRenderable rendering `<input type="hidden" name="_csrf" value="...">`, so
-`{{ csrfField }}` prints it raw). `KamoCSRFToken(ctx)` returns the token in code.
+KamoRenderable rendering `<input type="hidden" name="_csrf" value="...">` with
+the middleware's `fieldName`, so `{{ csrfField }}` prints it raw).
+`KamoCSRFToken(ctx)` returns the token in code.
 
 ## Shield (`KamoShieldMiddleware.h`)
 

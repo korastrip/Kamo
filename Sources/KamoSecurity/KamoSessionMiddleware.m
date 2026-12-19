@@ -92,10 +92,9 @@ KAMO_UNAVAILABLE_INIT
     return self;
 }
 
-// The APP_KEY is resolved on the first request, not at construction, so app
-// commands that never serve HTTP (help, migration:run...) work without it.
-// Without a key in production this raises, and the request answers 500 with
-// the reason in the log.
+// The APP_KEY is resolved when the server starts (-prepareToServe:error:) or
+// on the first request, not at construction, so app commands that never serve
+// HTTP (help, migration:run...) work without it.
 - (KamoEncrypter *)encrypter {
     void *published = __atomic_load_n(&_publishedEncrypter, __ATOMIC_ACQUIRE);
     if (published) return (__bridge KamoEncrypter *)published;
@@ -125,6 +124,22 @@ KAMO_UNAVAILABLE_INIT
     id<KamoSessionStore> store = _store;
     [_lock unlock];
     return store;
+}
+
+// Without a valid APP_KEY in production the server refuses to start, instead
+// of answering 500 to every request.
+- (BOOL)prepareToServe:(KamoApplication *)application error:(NSError **)error {
+    @try {
+        (void)self.store;
+        (void)self.encrypter;
+        return YES;
+    } @catch (NSException *exception) {
+        if (error) {
+            *error = [NSError errorWithDomain:KamoSecurityErrorDomain code:KamoSecurityErrorInvalidKey
+                                     userInfo:@{NSLocalizedDescriptionKey: exception.reason ?: exception.name}];
+        }
+        return NO;
+    }
 }
 
 - (void)handle:(KamoContext *)ctx next:(KamoNext)next {
@@ -211,8 +226,21 @@ KAMO_UNAVAILABLE_INIT
     NSError *error = nil;
     NSString *value = nil;
     if (_cookieBacked) {
-        value = [(id<KamoCookieBackedSessionStore>)_store encodeSession:session.sessionId data:data
-                                                                 maxAge:_config.maxAge error:&error];
+        id<KamoCookieBackedSessionStore> store = (id<KamoCookieBackedSessionStore>)_store;
+        value = [store encodeSession:session.sessionId data:data maxAge:_config.maxAge error:&error];
+        // Flashed form input (a long textarea after a validation error) is
+        // what usually overflows a cookie: drop it rather than fail the request.
+        NSDictionary *flash = data[KamoSessionFlashBagKey];
+        if (!value && error.code == KamoSecurityErrorSessionTooLarge && [flash isKindOfClass:[NSDictionary class]]
+            && flash[KamoSessionOldInputKey]) {
+            NSMutableDictionary *smaller = [flash mutableCopy];
+            [smaller removeObjectForKey:KamoSessionOldInputKey];
+            data[KamoSessionFlashBagKey] = smaller.count ? smaller : nil;
+            KamoLogWarn(@"Session too large for the cookie store: old form input was not flashed (%@)",
+                        error.localizedDescription);
+            error = nil;
+            value = [store encodeSession:session.sessionId data:data maxAge:_config.maxAge error:&error];
+        }
     } else if ([_store writeSession:session.sessionId data:data maxAge:_config.maxAge error:&error]) {
         value = [_encrypter sign:session.sessionId purpose:KamoSessionIdPurpose];
     }

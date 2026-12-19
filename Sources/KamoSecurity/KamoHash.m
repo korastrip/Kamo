@@ -1,6 +1,7 @@
 #import "KamoHash.h"
 #import "KamoCrypto.h"
 #import <KamoCore/KamoEnv.h>
+#import <KamoCore/KamoLogger.h>
 
 #include <openssl/evp.h>
 
@@ -10,9 +11,15 @@ static NSString *const KamoHashIdentifier = @"pbkdf2-sha256";
 static const NSUInteger KamoHashSaltLength = 16;
 static const NSUInteger KamoHashKeyLength = 32;
 // A tampered hash must not be able to pin a CPU for minutes.
-static const NSUInteger KamoHashMaxIterations = 10000000;
+const NSUInteger KamoHashMaxIterations = 10000000;
 
-@implementation KamoHash
+static NSUInteger KamoClampIterations(NSUInteger iterations) {
+    return MIN(MAX(iterations, (NSUInteger)1), KamoHashMaxIterations);
+}
+
+@implementation KamoHash {
+    NSUInteger _iterations;
+}
 
 + (instancetype)sharedHasher {
     static KamoHash *shared;
@@ -20,6 +27,10 @@ static const NSUInteger KamoHashMaxIterations = 10000000;
     dispatch_once(&once, ^{
         NSInteger iterations = [[KamoEnv sharedEnv] integer:@"HASH_ITERATIONS"
                                                     default:(NSInteger)KamoHashDefaultIterations];
+        if (iterations > (NSInteger)KamoHashMaxIterations) {
+            KamoLogWarn(@"HASH_ITERATIONS=%ld is above the maximum; using %lu", (long)iterations,
+                        (unsigned long)KamoHashMaxIterations);
+        }
         shared = [[KamoHash alloc] initWithIterations:iterations > 0 ? (NSUInteger)iterations
                                                                      : KamoHashDefaultIterations];
     });
@@ -32,9 +43,17 @@ static const NSUInteger KamoHashMaxIterations = 10000000;
 
 - (instancetype)initWithIterations:(NSUInteger)iterations {
     if ((self = [super init])) {
-        _iterations = MAX(iterations, (NSUInteger)1);
+        _iterations = KamoClampIterations(iterations);
     }
     return self;
+}
+
+- (NSUInteger)iterations {
+    @synchronized(self) { return _iterations; }
+}
+
+- (void)setIterations:(NSUInteger)iterations {
+    @synchronized(self) { _iterations = KamoClampIterations(iterations); }
 }
 
 static NSData *KamoPBKDF2(NSString *password, NSData *salt, NSUInteger iterations, NSUInteger length) {

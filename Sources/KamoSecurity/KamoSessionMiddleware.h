@@ -50,8 +50,9 @@ NS_ASSUME_NONNULL_BEGIN
 ///     [app use:[KamoSessionMiddleware middleware]];
 @interface KamoSessionMiddleware : NSObject <KamoMiddleware>
 
-/// Config from [KamoEnv sharedEnv]. Raises if APP_KEY is missing in
-/// production or the driver is unknown.
+/// Config from [KamoEnv sharedEnv]. Raises if the driver is unknown. The
+/// APP_KEY is only needed to serve: without a valid one in production,
+/// -[KamoApplication listenOnHost:port:error:] refuses to start the server.
 + (instancetype)middleware;
 - (instancetype)initWithConfig:(KamoSessionConfig *)config NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;

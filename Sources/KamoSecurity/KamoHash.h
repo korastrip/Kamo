@@ -4,6 +4,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// OWASP 2023 recommendation for PBKDF2-HMAC-SHA256 (600000).
 extern const NSUInteger KamoHashDefaultIterations;
+/// Highest cost -verify:againstHash: accepts (10000000), so a tampered hash
+/// cannot pin a CPU. Iterations are clamped to it.
+extern const NSUInteger KamoHashMaxIterations;
 
 /// Password hashing with PBKDF2-HMAC-SHA256 (OpenSSL PKCS5_PBKDF2_HMAC).
 ///
@@ -18,13 +21,16 @@ extern const NSUInteger KamoHashDefaultIterations;
 @interface KamoHash : NSObject
 
 /// Shared hasher used by KamoAuth. Its iterations default to
-/// KamoHashDefaultIterations, or HASH_ITERATIONS from the environment.
+/// KamoHashDefaultIterations, or HASH_ITERATIONS from the environment
+/// (clamped to KamoHashMaxIterations, with a warning).
 + (instancetype)sharedHasher;
 
 - (instancetype)init;
 - (instancetype)initWithIterations:(NSUInteger)iterations NS_DESIGNATED_INITIALIZER;
 
-/// Cost for new hashes. No minimum is enforced so tests can go low.
+/// Cost for new hashes, clamped to [1, KamoHashMaxIterations]: a higher cost
+/// would make hashes -verify:againstHash: refuses. No other minimum, so
+/// tests can go low.
 @property (atomic) NSUInteger iterations;
 
 /// A new salted hash of `password`.

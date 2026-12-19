@@ -96,10 +96,11 @@ extern NSString *const KamoAuthGuardToken;     // @"token"
 /// The token used by the current request (token guard only).
 @property (nonatomic, strong, readonly, nullable) KamoAccessToken *currentAccessToken;
 
-/// Logs `user` in on the session guard: regenerates the session id (session
-/// fixation) and stores the user id. Raises if sessions are not enabled.
+/// Logs `user` in on the session guard: regenerates the session id and the
+/// CSRF token (session fixation) and stores the user id. Raises if sessions
+/// are not enabled.
 - (void)login:(id<KamoAuthenticatable>)user;
-/// Forgets the user and regenerates the session id.
+/// Forgets the user and regenerates the session id and the CSRF token.
 - (void)logout;
 /// Finds the user by uid, verifies the password (constant time, and the same
 /// cost when the user does not exist) and logs in. nil on bad credentials.

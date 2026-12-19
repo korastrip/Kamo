@@ -80,6 +80,53 @@ KAMO_TEST(CSRFFieldRendersHiddenInput) {
     KTAssertEqualObjects([field renderHTML], @"<input type=\"hidden\" name=\"_csrf\" value=\"&quot;&gt;&lt;script&gt;\">");
 }
 
+KAMO_TEST(CSRFFieldUsesTheConfiguredFieldName) {
+    KamoCSRFMiddleware *csrf = [KamoCSRFMiddleware middleware];
+    csrf.fieldName = @"authenticity_token";
+    KamoApplication *app = CSRFApp(csrf);
+    KSCookieJar *jar = [KSCookieJar new];
+    NSString *html = KSBody(KSSend(app, jar, @"GET", @"/field", nil, nil));
+    NSString *token = KSBody(KSSend(app, jar, @"GET", @"/form", nil, nil));
+    KTAssertEqualObjects(html, ([NSString stringWithFormat:@"<input type=\"hidden\" name=\"authenticity_token\" value=\"%@\">", token]));
+    NSString *form = [NSString stringWithFormat:@"authenticity_token=%@", token];
+    KTAssertEqual(KSSend(app, jar, @"POST", @"/posts", nil, form).statusCode, 200);
+}
+
+KAMO_TEST(CSRFTokenRotatesOnLogin) {
+    KamoHash *hasher = KSFastHasher();
+    KSUserStore *users = [KSUserStore new];
+    [users addUserWithEmail:@"ann@example.com" password:@"pw" hasher:hasher];
+    KamoApplication *app = CSRFApp(nil);
+    KamoAuthMiddleware *auth = [KamoAuthMiddleware middlewareWithProvider:users];
+    auth.hasher = hasher;
+    [app use:auth];
+    [app.router post:@"/login" handler:^id(KamoContext *ctx) {
+        [ctx.auth attemptWithUID:[ctx.request input:@"email"] password:[ctx.request input:@"password"]];
+        return ctx.locals[@"csrfToken"];
+    }];
+    [app.router post:@"/logout" handler:^id(KamoContext *ctx) {
+        [ctx.auth logout];
+        return [(id<KamoRenderable>)ctx.locals[@"csrfField"] renderHTML];
+    }];
+
+    KSCookieJar *jar = [KSCookieJar new];
+    NSString *before = KSBody(KSSend(app, jar, @"GET", @"/form", nil, nil));
+    NSString *form = [NSString stringWithFormat:@"email=ann%%40example.com&password=pw&_csrf=%@", before];
+    KamoResponse *res = KSSend(app, jar, @"POST", @"/login", nil, form);
+    KTAssertEqual(res.statusCode, 200);
+    NSString *after = KSBody(res);
+    KTAssertEqual(after.length, 43);
+    KTAssertFalse([after isEqualToString:before]);
+    // The page rendered by the login request and the next ones agree on the new token.
+    KTAssertEqualObjects(KSBody(KSSend(app, jar, @"GET", @"/form", nil, nil)), after);
+    KTAssertEqual(KSSend(app, jar, @"POST", @"/posts", @{@"X-CSRF-Token": before}, nil).statusCode, 403);
+    KTAssertEqual(KSSend(app, jar, @"POST", @"/posts", @{@"X-CSRF-Token": after}, nil).statusCode, 200);
+
+    NSString *field = KSBody(KSSend(app, jar, @"POST", @"/logout", @{@"X-CSRF-Token": after}, nil));
+    KTAssertFalse([field rangeOfString:after].location != NSNotFound);
+    KTAssertEqualObjects(KSBody(KSSend(app, jar, @"GET", @"/field", nil, nil)), field);
+}
+
 KAMO_TEST(CSRFWithoutSessionIsAConfigurationError) {
     KamoApplication *app = [KamoApplication new];
     app.debug = NO;

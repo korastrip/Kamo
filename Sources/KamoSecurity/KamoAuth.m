@@ -2,6 +2,7 @@
 #import "KamoSecurityPrivate.h"
 #import "KamoCrypto.h"
 #import "KamoSession.h"
+#import "KamoCSRFMiddleware.h"
 
 NSString *const KamoAuthGuardSession = @"session";
 NSString *const KamoAuthGuardToken = @"token";
@@ -207,6 +208,7 @@ static NSString *KamoBearerToken(KamoRequest *request, BOOL *present) {
                     format:@"KamoAuthenticatable -identifier must be an NSString or NSNumber"];
     }
     [session regenerate];
+    KamoCSRFRegenerateToken(_context);
     [session set:_sessionKey value:identifier];
     _currentAccessToken = nil;
     [self setUser:user guard:KamoAuthGuardSession];
@@ -218,6 +220,7 @@ static NSString *KamoBearerToken(KamoRequest *request, BOOL *present) {
         [session remove:_sessionKey];
         [session remove:KamoAuthIntendedURLKey];
         [session regenerate];
+        KamoCSRFRegenerateToken(_context);
     }
     _currentAccessToken = nil;
     [self setUser:nil guard:nil];

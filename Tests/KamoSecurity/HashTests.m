@@ -78,3 +78,19 @@ KAMO_TEST(SharedHasherDefaults) {
     KTAssertEqual(KamoHashDefaultIterations, 600000);
     KTAssertTrue([KamoHash sharedHasher] == [KamoHash sharedHasher]);
 }
+
+KAMO_TEST(HashIterationsAreClampedToWhatVerifyAccepts) {
+    KamoHash *huge = [[KamoHash alloc] initWithIterations:KamoHashMaxIterations + 1];
+    KTAssertEqual(huge.iterations, KamoHashMaxIterations);
+    huge.iterations = 50000000;
+    KTAssertEqual(huge.iterations, KamoHashMaxIterations);
+    huge.iterations = 0;
+    KTAssertEqual(huge.iterations, 1);
+    KTAssertEqual([[KamoHash alloc] initWithIterations:0].iterations, 1);
+    // The largest accepted cost still verifies (checked on a hash string, not by hashing at that cost).
+    NSString *atMax = [NSString stringWithFormat:@"$pbkdf2-sha256$i=%lu$%@$%@",
+                       (unsigned long)KamoHashMaxIterations, @"AAAAAAAAAAAAAAAAAAAAAA",
+                       @"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"];
+    huge.iterations = KamoHashMaxIterations;
+    KTAssertFalse([huge needsRehash:atMax]);
+}
