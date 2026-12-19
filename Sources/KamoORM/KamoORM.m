@@ -89,20 +89,20 @@ static NSString *KamoErrorMessage(NSError *error) {
         return weakApp.rootPath;
     });
 
-    [app registerCommand:@"migration:run" summary:@"Run pending migrations" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
+    [app registerCommand:@"migration:run" summary:@"Run pending migrations" usage:@"" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
         NSError *error = nil;
         NSArray *names = [[self migratorReportingTo:a.terminal heading:@"Running migrations."] run:&error];
         return [self report:names terminal:a.terminal empty:@"Nothing to migrate." error:error];
     }];
 
-    [app registerCommand:@"migration:rollback" summary:@"Roll back the last batch of migrations" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
+    [app registerCommand:@"migration:rollback" summary:@"Roll back the last batch of migrations" usage:@"[--force]" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
         if (![self allowDestructive:a arguments:args command:@"migration:rollback"]) return 1;
         NSError *error = nil;
         NSArray *names = [[self migratorReportingTo:a.terminal heading:@"Rolling back migrations."] rollback:&error];
         return [self report:names terminal:a.terminal empty:@"Nothing to roll back." error:error];
     }];
 
-    [app registerCommand:@"migration:status" summary:@"Show which migrations have run" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
+    [app registerCommand:@"migration:status" summary:@"Show which migrations have run" usage:@"" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
         KamoTerminal *t = a.terminal;
         NSArray<KamoMigrationStatus *> *statuses = [[self migrator] status];
         if (statuses.count == 0) {
@@ -121,14 +121,14 @@ static NSString *KamoErrorMessage(NSError *error) {
         return 0;
     }];
 
-    [app registerCommand:@"migration:reset" summary:@"Roll back every migration" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
+    [app registerCommand:@"migration:reset" summary:@"Roll back every migration" usage:@"[--force]" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
         if (![self allowDestructive:a arguments:args command:@"migration:reset"]) return 1;
         NSError *error = nil;
         NSArray *names = [[self migratorReportingTo:a.terminal heading:@"Rolling back migrations."] reset:&error];
         return [self report:names terminal:a.terminal empty:@"Nothing to roll back." error:error];
     }];
 
-    [app registerCommand:@"migration:fresh" summary:@"Drop all tables and run every migration (--seed to seed)" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
+    [app registerCommand:@"migration:fresh" summary:@"Drop all tables and run every migration (--seed to seed)" usage:@"[--seed] [--force]" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
         if (![self allowDestructive:a arguments:args command:@"migration:fresh"]) return 1;
         KamoTerminal *t = a.terminal;
         KamoMigrator *migrator = [self migratorReportingTo:t heading:@"Running migrations."];
@@ -144,7 +144,8 @@ static NSString *KamoErrorMessage(NSError *error) {
         return status;
     }];
 
-    [app registerCommand:@"db:seed" summary:@"Run database seeders (all, or the named classes)" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
+    [app registerCommand:@"db:seed" summary:@"Run database seeders (all, or the named classes)" usage:@"[<SeederClass>...] [--force]" handler:^int(KamoApplication *a, NSArray<NSString *> *args) {
+        if (![self allowDestructive:a arguments:args command:@"db:seed"]) return 1;
         return [self seed:args terminal:a.terminal];
     }];
 }

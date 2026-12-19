@@ -76,9 +76,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 #pragma mark Persistence
 
-/// INSERT or UPDATE (only changed columns). Nothing is written when the
-/// model is persisted and not dirty. Runs hooks; reloads the row after an
-/// insert so database defaults are visible.
+/// INSERT or UPDATE (only changed columns). Nothing is written, and no hook
+/// runs, when the model is persisted and not dirty. Runs hooks; reloads the
+/// row after an insert so database defaults are visible.
 - (BOOL)save:(NSError **)error;
 - (BOOL)delete:(NSError **)error;
 /// Reloads the columns from the database (error KamoDatabaseErrorNotFound if
@@ -106,6 +106,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSDictionary<NSString *, id> *extras;
 
 #pragma mark Hooks (override; the default implementations do nothing)
+
+/// Order: beforeSave -> beforeCreate/beforeUpdate -> write ->
+/// afterCreate/afterUpdate -> afterSave (none of them when save: has nothing
+/// to write); beforeDelete -> DELETE -> afterDelete. Raise from a hook to
+/// fail: save:/delete: return NO with a KamoDatabaseErrorException error
+/// carrying the reason (a before hook stops the write; an after hook runs once
+/// the row is written, which stays). KamoAbort() still ends the request.
 
 - (void)beforeSave;
 - (void)afterSave;

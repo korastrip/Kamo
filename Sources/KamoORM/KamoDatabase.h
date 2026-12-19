@@ -25,16 +25,25 @@ typedef NS_ENUM(NSInteger, KamoDatabaseError) {
 /// statement fails. userInfo[NSUnderlyingErrorKey] is the NSError.
 extern NSExceptionName const KamoDatabaseExceptionName;
 
-/// A SQLite connection.
+/// A SQLite database: one writer connection and a small pool of read
+/// connections.
 ///
-/// Thread safety: one connection, guarded by a recursive lock. Every call is
-/// serialized; a transaction block holds the lock until it returns, so other
-/// threads never see or interleave with an open transaction, and calls made
-/// from inside the block (on the same thread) simply re-enter. Do not wait,
-/// inside a transaction, for work that itself uses the database on another
-/// thread: it would deadlock.
+/// Thread safety: the writer connection is guarded by a recursive lock. Every
+/// write, DDL statement and transaction is serialized; a transaction block
+/// holds the lock until it returns, so other threads never see or interleave
+/// with an open transaction, and calls made from inside the block (on the
+/// same thread) simply re-enter. Do not wait, inside a transaction, for work
+/// that itself writes to the database on another thread: it would deadlock.
 ///
-/// The connection uses WAL journaling, `PRAGMA foreign_keys = ON` and a 5 s
+/// Plain SELECTs (-query:params:error: with a read-only SELECT or WITH
+/// statement) from a thread that does not hold the lock run on one of up to
+/// `readConnectionLimit` read-only connections, in parallel with each other
+/// and with the writer (WAL). They see every committed change, never an open
+/// transaction's. Inside -withLock: or a transaction, reads go through the
+/// writer and see the block's own changes. ":memory:" databases (and files
+/// that cannot use WAL) have no readers: everything goes through the writer.
+///
+/// The connections use WAL journaling, `PRAGMA foreign_keys = ON` and a 5 s
 /// busy timeout (other processes, e.g. `migration:run` while the server runs).
 ///
 /// Values bound to `?` placeholders: NSString, NSNumber (integers, doubles,
@@ -52,6 +61,9 @@ extern NSExceptionName const KamoDatabaseExceptionName;
 - (instancetype)init NS_UNAVAILABLE;
 
 @property (nonatomic, copy, readonly) NSString *path;
+/// Maximum number of read connections, opened on demand (default 4). 0 sends
+/// every query through the writer.
+@property (nonatomic) NSUInteger readConnectionLimit;
 
 #pragma mark Default database
 
@@ -94,13 +106,20 @@ extern NSExceptionName const KamoDatabaseExceptionName;
 /// Runs `block` in a transaction: commits if it returns YES, rolls back if it
 /// returns NO or raises (the exception is re-raised after the rollback).
 /// Nested calls use savepoints. Returns YES once committed. On NO, `error` is
-/// KamoDatabaseErrorRolledBack when the block returned NO (the block cannot
-/// pass its own error through: keep it in a __block variable), or SQLite's
-/// error when BEGIN or COMMIT failed (the transaction is then rolled back).
+/// KamoDatabaseErrorRolledBack when the block returned NO, or SQLite's error
+/// when BEGIN or COMMIT failed (the transaction is then rolled back).
 - (BOOL)transaction:(NS_NOESCAPE BOOL (^)(KamoDatabase *db))block error:(NSError **)error;
+/// Same, but the block can report why it gave up: when it returns NO after
+/// setting `*blockError`, that error is the one returned (otherwise
+/// KamoDatabaseErrorRolledBack).
+///     [db transactionWithErrorBlock:^BOOL(KamoDatabase *db, NSError **blockError) {
+///         return [db execute:@"UPDATE ..." params:nil error:blockError];
+///     } error:&error];
+- (BOOL)transactionWithErrorBlock:(NS_NOESCAPE BOOL (^)(KamoDatabase *db, NSError **blockError))block
+                            error:(NSError **)error;
 
-/// Runs `block` while holding the connection lock, so several calls happen
-/// back to back without other threads in between (e.g. execute + changes).
+/// Runs `block` while holding the writer lock, so several calls happen back
+/// to back without other threads' writes in between (e.g. execute + changes).
 - (void)withLock:(NS_NOESCAPE void (^)(KamoDatabase *db))block;
 
 @property (nonatomic, readonly) BOOL inTransaction;

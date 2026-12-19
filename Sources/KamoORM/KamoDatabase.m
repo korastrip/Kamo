@@ -2,6 +2,7 @@
 #import "KamoORMInternal.h"
 #import <KamoCore/KamoEnv.h>
 
+#include <pthread.h>
 #include <sqlite3.h>
 #include <time.h>
 #include <stdio.h>
@@ -108,12 +109,20 @@ void KamoRaiseDatabaseError(NSError *error) {
 
 static NSLock *gDefaultLock;
 static KamoDatabase *gDefaultDatabase;
+// gDefaultDatabase, unretained, read with an atomic load and no lock by every
+// model query. Databases that were published here are never released (see
+// gRetiredDatabases), since a reader may still be using the pointer.
+static void *gDefaultDatabaseFast;
+static NSMutableArray<KamoDatabase *> *gRetiredDatabases;
 static NSString *gDefaultRootPath;
 static NSString *(^gRootPathProvider)(void);
 
 static void KamoDefaultsInit(void) {
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ gDefaultLock = [NSLock new]; });
+    dispatch_once(&once, ^{
+        gDefaultLock = [NSLock new];
+        gRetiredDatabases = [NSMutableArray new];
+    });
 }
 
 void KamoORMDatabaseSetRootPathProvider(NSString *_Nullable (^provider)(void)) {
@@ -123,49 +132,35 @@ void KamoORMDatabaseSetRootPathProvider(NSString *_Nullable (^provider)(void)) {
     [gDefaultLock unlock];
 }
 
-#pragma mark - KamoDatabase
+static NSError *KamoMakeError(NSInteger code, NSString *message, NSString *sql) {
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey];
+    if (sql) info[KamoDatabaseSQLKey] = sql;
+    return [NSError errorWithDomain:KamoDatabaseErrorDomain code:code userInfo:info];
+}
 
-@implementation KamoDatabase {
-    sqlite3 *_db;
-    NSRecursiveLock *_lock;
+#pragma mark - KamoSQLiteConnection
+
+/// One sqlite3 handle and its prepared statement cache. Not thread-safe: the
+/// database uses it from one thread at a time (writer lock or reader pool).
+@interface KamoSQLiteConnection : NSObject
+@property (nonatomic, readonly, nullable) sqlite3 *db;
+- (nullable instancetype)initWithPath:(NSString *)path flags:(int)flags error:(NSError **)error;
+- (NSError *)errorWithCode:(int)code sql:(nullable NSString *)sql;
+- (nullable sqlite3_stmt *)prepare:(NSString *)sql params:(nullable NSArray *)params error:(NSError **)error;
+- (BOOL)run:(sqlite3_stmt *)stmt sql:(NSString *)sql rows:(nullable NSMutableArray *)rows error:(NSError **)error;
+- (BOOL)executeScript:(NSString *)sql error:(NSError **)error;
+- (void)close;
+@end
+
+@implementation KamoSQLiteConnection {
     NSMutableDictionary<NSString *, NSValue *> *_statements;
-    NSInteger _transactionDepth;
 }
 
-+ (instancetype)databaseWithPath:(NSString *)path error:(NSError **)error {
-    return [[self alloc] initWithPath:path error:error];
-}
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
-- (instancetype)init {
-    // NS_UNAVAILABLE is a no-op with GNUstep, so also refuse at runtime.
-    [NSException raise:NSInvalidArgumentException format:@"use -initWithPath:error:"];
-    return nil;
-}
-#pragma clang diagnostic pop
-
-
-- (instancetype)initWithPath:(NSString *)path error:(NSError **)error {
+- (instancetype)initWithPath:(NSString *)path flags:(int)flags error:(NSError **)error {
     self = [super init];
     if (!self) return nil;
-    _path = [path copy];
-    _lock = [NSRecursiveLock new];
     _statements = [NSMutableDictionary new];
-
-    BOOL memory = [path isEqualToString:@":memory:"] || path.length == 0;
-    if (!memory) {
-        NSString *dir = path.stringByDeletingLastPathComponent;
-        if (dir.length) {
-            [[NSFileManager defaultManager] createDirectoryAtPath:dir
-                                      withIntermediateDirectories:YES
-                                                       attributes:nil
-                                                            error:NULL];
-        }
-    }
-
-    int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX;
-    int rc = sqlite3_open_v2(memory ? ":memory:" : path.fileSystemRepresentation, &_db, flags, NULL);
+    int rc = sqlite3_open_v2(path.fileSystemRepresentation, &_db, flags, NULL);
     if (rc != SQLITE_OK) {
         if (error) *error = [self errorWithCode:rc sql:nil];
         if (_db) sqlite3_close(_db);
@@ -174,14 +169,6 @@ void KamoORMDatabaseSetRootPathProvider(NSString *_Nullable (^provider)(void)) {
     }
     sqlite3_extended_result_codes(_db, 1);
     sqlite3_busy_timeout(_db, 5000);
-
-    NSString *setup = memory
-        ? @"PRAGMA foreign_keys = ON;"
-        : @"PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;";
-    if (![self executeScript:setup error:error]) {
-        [self close];
-        return nil;
-    }
     return self;
 }
 
@@ -190,7 +177,6 @@ void KamoORMDatabaseSetRootPathProvider(NSString *_Nullable (^provider)(void)) {
 }
 
 - (void)close {
-    [_lock lock];
     for (NSValue *value in _statements.allValues) {
         sqlite3_finalize((sqlite3_stmt *)value.pointerValue);
     }
@@ -199,61 +185,7 @@ void KamoORMDatabaseSetRootPathProvider(NSString *_Nullable (^provider)(void)) {
         sqlite3_close_v2(_db);
         _db = NULL;
     }
-    [_lock unlock];
 }
-
-#pragma mark Default database
-
-+ (NSString *)defaultRootPath {
-    KamoDefaultsInit();
-    [gDefaultLock lock];
-    NSString *root = gDefaultRootPath;
-    NSString *(^provider)(void) = gRootPathProvider;
-    [gDefaultLock unlock];
-    if (!root && provider) root = provider();
-    return root.length ? root : [NSFileManager defaultManager].currentDirectoryPath;
-}
-
-+ (void)setDefaultRootPath:(NSString *)rootPath {
-    KamoDefaultsInit();
-    [gDefaultLock lock];
-    gDefaultRootPath = [rootPath copy];
-    [gDefaultLock unlock];
-}
-
-+ (NSString *)defaultDatabasePath {
-    NSString *path = KamoEnvGet(@"DB_PATH", @"database/app.sqlite3");
-    if ([path isEqualToString:@":memory:"] || path.isAbsolutePath) return path;
-    return [[self defaultRootPath] stringByAppendingPathComponent:path];
-}
-
-+ (KamoDatabase *)defaultDatabase {
-    KamoDefaultsInit();
-    [gDefaultLock lock];
-    KamoDatabase *db = gDefaultDatabase;
-    [gDefaultLock unlock];
-    if (db) return db;
-
-    NSString *path = [self defaultDatabasePath];
-    NSError *error = nil;
-    KamoDatabase *opened = [[KamoDatabase alloc] initWithPath:path error:&error];
-    if (!opened) KamoRaiseDatabaseError(error);
-
-    [gDefaultLock lock];
-    if (!gDefaultDatabase) gDefaultDatabase = opened;
-    db = gDefaultDatabase;
-    [gDefaultLock unlock];
-    return db;
-}
-
-+ (void)setDefaultDatabase:(KamoDatabase *)database {
-    KamoDefaultsInit();
-    [gDefaultLock lock];
-    gDefaultDatabase = database;
-    [gDefaultLock unlock];
-}
-
-#pragma mark Errors
 
 - (NSError *)errorWithCode:(int)code sql:(NSString *)sql {
     NSString *message = _db ? @(sqlite3_errmsg(_db)) : @(sqlite3_errstr(code));
@@ -263,25 +195,7 @@ void KamoORMDatabaseSetRootPathProvider(NSString *_Nullable (^provider)(void)) {
     return [NSError errorWithDomain:KamoDatabaseErrorDomain code:code userInfo:info];
 }
 
-static NSError *KamoMakeError(NSInteger code, NSString *message, NSString *sql) {
-    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey];
-    if (sql) info[KamoDatabaseSQLKey] = sql;
-    return [NSError errorWithDomain:KamoDatabaseErrorDomain code:code userInfo:info];
-}
-
-#pragma mark Statements
-
-- (void)withLock:(NS_NOESCAPE void (^)(KamoDatabase *))block {
-    [_lock lock];
-    @try {
-        block(self);
-    } @finally {
-        [_lock unlock];
-    }
-}
-
-// Must be called with the lock held. The returned statement is reset and has
-// its bindings applied.
+// The returned statement is reset and has its bindings applied.
 - (sqlite3_stmt *)prepare:(NSString *)sql params:(NSArray *)params error:(NSError **)error {
     if (!_db) {
         if (error) *error = KamoMakeError(KamoDatabaseErrorClosed, @"database is closed", sql);
@@ -328,13 +242,21 @@ static NSError *KamoMakeError(NSInteger code, NSString *message, NSString *sql) 
     return stmt;
 }
 
+// Binds with an explicit byte length: a string may contain U+0000, which a
+// -1 length (C string) would cut.
+static int KamoBindText(sqlite3_stmt *stmt, int index, NSString *string) {
+    NSData *utf8 = [string dataUsingEncoding:NSUTF8StringEncoding];
+    if (!utf8) return sqlite3_bind_text(stmt, index, string.UTF8String ?: "", -1, SQLITE_TRANSIENT);
+    if (utf8.length > INT_MAX) return SQLITE_TOOBIG;
+    return sqlite3_bind_text(stmt, index, utf8.length ? utf8.bytes : "", (int)utf8.length, SQLITE_TRANSIENT);
+}
+
 - (BOOL)bind:(id)value to:(sqlite3_stmt *)stmt index:(int)index sql:(NSString *)sql error:(NSError **)error {
     int rc;
     if (value == nil || value == (id)[NSNull null]) {
         rc = sqlite3_bind_null(stmt, index);
     } else if ([value isKindOfClass:[NSString class]]) {
-        const char *text = [value UTF8String];
-        rc = sqlite3_bind_text(stmt, index, text, -1, SQLITE_TRANSIENT);
+        rc = KamoBindText(stmt, index, value);
     } else if ([value isKindOfClass:[NSNumber class]]) {
         const char *type = [value objCType];
         char t = type ? type[0] : 'q';
@@ -350,13 +272,13 @@ static NSError *KamoMakeError(NSInteger code, NSString *message, NSString *sql) 
         // A zero-length blob must not be bound as NULL.
         rc = sqlite3_bind_blob(stmt, index, data.length ? data.bytes : "", (int)data.length, SQLITE_TRANSIENT);
     } else if ([value isKindOfClass:[NSDate class]]) {
-        rc = sqlite3_bind_text(stmt, index, KamoDateToString(value).UTF8String, -1, SQLITE_TRANSIENT);
+        rc = KamoBindText(stmt, index, KamoDateToString(value));
     } else if (([value isKindOfClass:[NSDictionary class]] || [value isKindOfClass:[NSArray class]]) &&
                [NSJSONSerialization isValidJSONObject:value]) {
         NSData *json = [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL];
         NSString *text = json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
         if (!text) goto unsupported;
-        rc = sqlite3_bind_text(stmt, index, text.UTF8String, -1, SQLITE_TRANSIENT);
+        rc = KamoBindText(stmt, index, text);
     } else {
         goto unsupported;
     }
@@ -426,84 +348,390 @@ static id KamoColumnValue(sqlite3_stmt *stmt, int i) {
     return ok;
 }
 
-- (BOOL)execute:(NSString *)sql params:(NSArray *)params error:(NSError **)error {
+- (BOOL)executeScript:(NSString *)sql error:(NSError **)error {
+    if (!_db) {
+        if (error) *error = KamoMakeError(KamoDatabaseErrorClosed, @"database is closed", sql);
+        return NO;
+    }
+    char *message = NULL;
+    int rc = sqlite3_exec(_db, sql.UTF8String, NULL, NULL, &message);
+    if (rc != SQLITE_OK) {
+        if (error) {
+            NSString *text = message ? @(message) : @(sqlite3_errstr(rc));
+            *error = KamoMakeError(rc, text, sql);
+        }
+        sqlite3_free(message);
+        return NO;
+    }
+    return YES;
+}
+
+@end
+
+#pragma mark - KamoDatabase
+
+// A plain SELECT (or WITH ... SELECT): the only statements sent to a reader.
+// sqlite3_stmt_readonly() is checked as well, since it also says YES for
+// BEGIN, which must never run on a pooled connection.
+static BOOL KamoLooksLikeSelect(NSString *sql) {
+    NSUInteger length = sql.length, i = 0;
+    while (i < length && [[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:[sql characterAtIndex:i]]) i++;
+    if (i + 4 > length) return NO;
+    NSString *head = [[sql substringWithRange:NSMakeRange(i, MIN((NSUInteger)6, length - i))] uppercaseString];
+    return [head hasPrefix:@"SELECT"] || [head hasPrefix:@"WITH"];
+}
+
+@implementation KamoDatabase {
+    KamoSQLiteConnection *_writer;
+    NSRecursiveLock *_lock;
+    // Thread holding _lock (0 if none) and its recursion depth, so a thread
+    // inside -withLock: or -transaction: keeps reading through the writer and
+    // sees its own uncommitted changes.
+    pthread_t _lockOwner;
+    NSInteger _lockDepth;
+    NSInteger _transactionDepth;
+
+    // Read-only connections for SELECTs outside the writer lock (WAL lets
+    // them run alongside the writer and each other).
+    NSCondition *_pool;
+    NSMutableArray<KamoSQLiteConnection *> *_idleReaders;
+    NSUInteger _openReaders;
+    NSUInteger _readConnectionLimit;
+    BOOL _readersAvailable;
+    BOOL _closed;
+}
+
++ (instancetype)databaseWithPath:(NSString *)path error:(NSError **)error {
+    return [[self alloc] initWithPath:path error:error];
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+- (instancetype)init {
+    // NS_UNAVAILABLE is a no-op with GNUstep, so also refuse at runtime.
+    [NSException raise:NSInvalidArgumentException format:@"use -initWithPath:error:"];
+    return nil;
+}
+#pragma clang diagnostic pop
+
+
+- (instancetype)initWithPath:(NSString *)path error:(NSError **)error {
+    self = [super init];
+    if (!self) return nil;
+    _path = [path copy];
+    _lock = [NSRecursiveLock new];
+    _pool = [NSCondition new];
+    _idleReaders = [NSMutableArray new];
+    _readConnectionLimit = 4;
+
+    BOOL memory = [path isEqualToString:@":memory:"] || path.length == 0;
+    if (!memory) {
+        NSString *dir = path.stringByDeletingLastPathComponent;
+        if (dir.length) {
+            [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                                      withIntermediateDirectories:YES
+                                                       attributes:nil
+                                                            error:NULL];
+        }
+    }
+
+    int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX;
+    _writer = [[KamoSQLiteConnection alloc] initWithPath:memory ? @":memory:" : path flags:flags error:error];
+    if (!_writer) return nil;
+
+    NSString *setup = memory
+        ? @"PRAGMA foreign_keys = ON;"
+        : @"PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;";
+    if (![_writer executeScript:setup error:error]) {
+        [self close];
+        return nil;
+    }
+    if (!memory) {
+        // Readers only when the file really is in WAL mode (some file systems refuse it).
+        sqlite3_stmt *stmt = [_writer prepare:@"PRAGMA journal_mode" params:nil error:NULL];
+        NSMutableArray *rows = [NSMutableArray new];
+        if (stmt && [_writer run:stmt sql:@"PRAGMA journal_mode" rows:rows error:NULL]) {
+            _readersAvailable = [[rows.firstObject[@"journal_mode"] description] caseInsensitiveCompare:@"wal"] == NSOrderedSame;
+        }
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [self close];
+}
+
+#pragma mark Locking
+
+- (void)lockWriter {
     [_lock lock];
+    if (_lockDepth++ == 0) __atomic_store_n(&_lockOwner, pthread_self(), __ATOMIC_RELAXED);
+}
+
+- (void)unlockWriter {
+    if (--_lockDepth == 0) __atomic_store_n(&_lockOwner, (pthread_t)0, __ATOMIC_RELAXED);
+    [_lock unlock];
+}
+
+- (BOOL)currentThreadHoldsWriter {
+    pthread_t owner = __atomic_load_n(&_lockOwner, __ATOMIC_RELAXED);
+    return owner != (pthread_t)0 && pthread_equal(owner, pthread_self());
+}
+
+- (void)close {
+    [_pool lock];
+    _closed = YES;
+    for (KamoSQLiteConnection *reader in _idleReaders) [reader close];
+    _openReaders -= _idleReaders.count;
+    [_idleReaders removeAllObjects];
+    [_pool broadcast];
+    [_pool unlock];
+
+    [self lockWriter];
+    [_writer close];
+    [self unlockWriter];
+}
+
+#pragma mark Reader pool
+
+// nil when no reader can be used (pool disabled, closed, or opening failed):
+// the caller then goes through the writer.
+- (KamoSQLiteConnection *)checkOutReader {
+    [_pool lock];
+    KamoSQLiteConnection *reader = nil;
+    BOOL open = NO;
+    while (!_closed && _readersAvailable && _readConnectionLimit > 0) {
+        if (_idleReaders.count) {
+            reader = _idleReaders.lastObject;
+            [_idleReaders removeLastObject];
+            break;
+        }
+        if (_openReaders < _readConnectionLimit) {
+            _openReaders++;
+            open = YES;
+            break;
+        }
+        [_pool wait];
+    }
+    [_pool unlock];
+    if (!open) return reader;
+
+    reader = [[KamoSQLiteConnection alloc] initWithPath:_path flags:SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX error:NULL];
+    if (reader && ![reader executeScript:@"PRAGMA query_only = ON;" error:NULL]) {
+        [reader close];
+        reader = nil;
+    }
+    if (!reader) {
+        [_pool lock];
+        _openReaders--;
+        _readersAvailable = NO;
+        [_pool broadcast];
+        [_pool unlock];
+    }
+    return reader;
+}
+
+- (void)checkInReader:(KamoSQLiteConnection *)reader {
+    [_pool lock];
+    if (_closed || _openReaders > _readConnectionLimit) {
+        [reader close];
+        _openReaders--;
+    } else {
+        [_idleReaders addObject:reader];
+    }
+    [_pool signal];
+    [_pool unlock];
+}
+
+- (NSUInteger)readConnectionLimit {
+    [_pool lock];
+    NSUInteger limit = _readConnectionLimit;
+    [_pool unlock];
+    return limit;
+}
+
+- (void)setReadConnectionLimit:(NSUInteger)limit {
+    [_pool lock];
+    _readConnectionLimit = limit;
+    while (_idleReaders.count && _openReaders > limit) {
+        [_idleReaders.lastObject close];
+        [_idleReaders removeLastObject];
+        _openReaders--;
+    }
+    [_pool broadcast];
+    [_pool unlock];
+}
+
+#pragma mark Default database
+
++ (NSString *)defaultRootPath {
+    KamoDefaultsInit();
+    [gDefaultLock lock];
+    NSString *root = gDefaultRootPath;
+    NSString *(^provider)(void) = gRootPathProvider;
+    [gDefaultLock unlock];
+    if (!root && provider) root = provider();
+    return root.length ? root : [NSFileManager defaultManager].currentDirectoryPath;
+}
+
++ (void)setDefaultRootPath:(NSString *)rootPath {
+    KamoDefaultsInit();
+    [gDefaultLock lock];
+    gDefaultRootPath = [rootPath copy];
+    [gDefaultLock unlock];
+}
+
++ (NSString *)defaultDatabasePath {
+    NSString *path = KamoEnvGet(@"DB_PATH", @"database/app.sqlite3");
+    if ([path isEqualToString:@":memory:"] || path.isAbsolutePath) return path;
+    return [[self defaultRootPath] stringByAppendingPathComponent:path];
+}
+
+// Call with gDefaultLock held.
+static void KamoPublishDefaultDatabase(KamoDatabase *database) {
+    void *previous = __atomic_load_n(&gDefaultDatabaseFast, __ATOMIC_RELAXED);
+    if (previous && previous != (__bridge void *)database) {
+        [gRetiredDatabases addObject:(__bridge KamoDatabase *)previous];
+    }
+    gDefaultDatabase = database;
+    __atomic_store_n(&gDefaultDatabaseFast, (__bridge void *)database, __ATOMIC_RELEASE);
+}
+
++ (KamoDatabase *)defaultDatabase {
+    void *fast = __atomic_load_n(&gDefaultDatabaseFast, __ATOMIC_ACQUIRE);
+    if (fast) return (__bridge KamoDatabase *)fast;
+
+    KamoDefaultsInit();
+    NSString *path = [self defaultDatabasePath];
+    NSError *error = nil;
+    KamoDatabase *opened = [[KamoDatabase alloc] initWithPath:path error:&error];
+    if (!opened) KamoRaiseDatabaseError(error);
+
+    [gDefaultLock lock];
+    if (!gDefaultDatabase) KamoPublishDefaultDatabase(opened);
+    KamoDatabase *db = gDefaultDatabase;
+    [gDefaultLock unlock];
+    return db;
+}
+
++ (void)setDefaultDatabase:(KamoDatabase *)database {
+    KamoDefaultsInit();
+    [gDefaultLock lock];
+    KamoPublishDefaultDatabase(database);
+    [gDefaultLock unlock];
+}
+
+#pragma mark Statements
+
+- (void)withLock:(NS_NOESCAPE void (^)(KamoDatabase *))block {
+    [self lockWriter];
     @try {
-        sqlite3_stmt *stmt = [self prepare:sql params:params error:error];
-        return stmt ? [self run:stmt sql:sql rows:nil error:error] : NO;
+        block(self);
     } @finally {
-        [_lock unlock];
+        [self unlockWriter];
     }
 }
 
-- (NSArray<NSDictionary<NSString *, id> *> *)query:(NSString *)sql params:(NSArray *)params error:(NSError **)error {
-    [_lock lock];
+- (BOOL)execute:(NSString *)sql params:(NSArray *)params error:(NSError **)error {
+    [self lockWriter];
     @try {
-        sqlite3_stmt *stmt = [self prepare:sql params:params error:error];
+        sqlite3_stmt *stmt = [_writer prepare:sql params:params error:error];
+        return stmt ? [_writer run:stmt sql:sql rows:nil error:error] : NO;
+    } @finally {
+        [self unlockWriter];
+    }
+}
+
+// YES when the reader answered (rows or an error); NO to use the writer.
+- (BOOL)query:(NSString *)sql params:(NSArray *)params reader:(KamoSQLiteConnection *)reader
+         rows:(NSArray **)rowsOut error:(NSError **)error {
+    sqlite3_stmt *stmt = [reader prepare:sql params:params error:error];
+    if (!stmt) {
+        *rowsOut = nil;
+        return YES;
+    }
+    if (!sqlite3_stmt_readonly(stmt)) {
+        sqlite3_reset(stmt);
+        return NO;
+    }
+    NSMutableArray *rows = [NSMutableArray new];
+    *rowsOut = [reader run:stmt sql:sql rows:rows error:error] ? rows : nil;
+    return YES;
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)query:(NSString *)sql params:(NSArray *)params error:(NSError **)error {
+    if (KamoLooksLikeSelect(sql) && ![self currentThreadHoldsWriter]) {
+        KamoSQLiteConnection *reader = [self checkOutReader];
+        if (reader) {
+            NSArray *rows = nil;
+            BOOL answered = NO;
+            @try {
+                answered = [self query:sql params:params reader:reader rows:&rows error:error];
+            } @finally {
+                [self checkInReader:reader];
+            }
+            if (answered) return rows;
+        }
+    }
+    [self lockWriter];
+    @try {
+        sqlite3_stmt *stmt = [_writer prepare:sql params:params error:error];
         if (!stmt) return nil;
         NSMutableArray *rows = [NSMutableArray new];
-        return [self run:stmt sql:sql rows:rows error:error] ? rows : nil;
+        return [_writer run:stmt sql:sql rows:rows error:error] ? rows : nil;
     } @finally {
-        [_lock unlock];
+        [self unlockWriter];
     }
 }
 
 - (NSNumber *)insert:(NSString *)sql params:(NSArray *)params error:(NSError **)error {
-    [_lock lock];
+    [self lockWriter];
     @try {
-        sqlite3_stmt *stmt = [self prepare:sql params:params error:error];
-        if (!stmt || ![self run:stmt sql:sql rows:nil error:error]) return nil;
-        return @(sqlite3_last_insert_rowid(_db));
+        sqlite3_stmt *stmt = [_writer prepare:sql params:params error:error];
+        if (!stmt || ![_writer run:stmt sql:sql rows:nil error:error]) return nil;
+        return @(sqlite3_last_insert_rowid(_writer.db));
     } @finally {
-        [_lock unlock];
+        [self unlockWriter];
     }
 }
 
 - (NSInteger)update:(NSString *)sql params:(NSArray *)params error:(NSError **)error {
-    [_lock lock];
+    [self lockWriter];
     @try {
-        sqlite3_stmt *stmt = [self prepare:sql params:params error:error];
-        if (!stmt || ![self run:stmt sql:sql rows:nil error:error]) return -1;
-        return sqlite3_changes(_db);
+        sqlite3_stmt *stmt = [_writer prepare:sql params:params error:error];
+        if (!stmt || ![_writer run:stmt sql:sql rows:nil error:error]) return -1;
+        return sqlite3_changes(_writer.db);
     } @finally {
-        [_lock unlock];
+        [self unlockWriter];
     }
 }
 
 - (BOOL)executeScript:(NSString *)sql error:(NSError **)error {
-    [_lock lock];
+    [self lockWriter];
     @try {
-        if (!_db) {
-            if (error) *error = KamoMakeError(KamoDatabaseErrorClosed, @"database is closed", sql);
-            return NO;
-        }
-        char *message = NULL;
-        int rc = sqlite3_exec(_db, sql.UTF8String, NULL, NULL, &message);
-        if (rc != SQLITE_OK) {
-            if (error) {
-                NSString *text = message ? @(message) : @(sqlite3_errstr(rc));
-                *error = KamoMakeError(rc, text, sql);
-            }
-            sqlite3_free(message);
-            return NO;
-        }
-        return YES;
+        return [_writer executeScript:sql error:error];
     } @finally {
-        [_lock unlock];
+        [self unlockWriter];
     }
 }
 
 #pragma mark Transactions
 
 - (BOOL)inTransaction {
-    [_lock lock];
+    [self lockWriter];
     BOOL result = _transactionDepth > 0;
-    [_lock unlock];
+    [self unlockWriter];
     return result;
 }
 
 - (BOOL)transaction:(NS_NOESCAPE BOOL (^)(KamoDatabase *))block error:(NSError **)error {
-    [_lock lock];
+    return [self transactionWithErrorBlock:^BOOL(KamoDatabase *db, NSError **blockError) {
+        return block(db);
+    } error:error];
+}
+
+- (BOOL)transactionWithErrorBlock:(NS_NOESCAPE BOOL (^)(KamoDatabase *, NSError **))block error:(NSError **)error {
+    [self lockWriter];
     @try {
         NSInteger depth = _transactionDepth;
         NSString *savepoint = [NSString stringWithFormat:@"kamo_sp_%ld", (long)depth];
@@ -514,12 +742,13 @@ static id KamoColumnValue(sqlite3_stmt *stmt, int i) {
         BOOL committed = NO;
         NSError *blockError = nil;
         @try {
-            BOOL ok = block(self);
+            NSError *reported = nil;
+            BOOL ok = block(self, &reported);
             if (ok) {
                 NSString *commit = depth == 0 ? @"COMMIT" : [@"RELEASE " stringByAppendingString:savepoint];
                 committed = [self executeScript:commit error:&blockError];
             } else {
-                blockError = KamoMakeError(KamoDatabaseErrorRolledBack, @"transaction rolled back", nil);
+                blockError = reported ?: KamoMakeError(KamoDatabaseErrorRolledBack, @"transaction rolled back", nil);
             }
         } @finally {
             if (!committed) {
@@ -533,21 +762,21 @@ static id KamoColumnValue(sqlite3_stmt *stmt, int i) {
         if (!committed && error) *error = blockError;
         return committed;
     } @finally {
-        [_lock unlock];
+        [self unlockWriter];
     }
 }
 
 - (int64_t)lastInsertRowId {
-    [_lock lock];
-    int64_t result = _db ? sqlite3_last_insert_rowid(_db) : 0;
-    [_lock unlock];
+    [self lockWriter];
+    int64_t result = _writer.db ? sqlite3_last_insert_rowid(_writer.db) : 0;
+    [self unlockWriter];
     return result;
 }
 
 - (NSInteger)changes {
-    [_lock lock];
-    NSInteger result = _db ? sqlite3_changes(_db) : 0;
-    [_lock unlock];
+    [self lockWriter];
+    NSInteger result = _writer.db ? sqlite3_changes(_writer.db) : 0;
+    [self unlockWriter];
     return result;
 }
 

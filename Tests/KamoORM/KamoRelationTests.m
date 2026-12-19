@@ -99,3 +99,71 @@ KAMO_TEST(RelationsCascadeThroughForeignKeys) {
     KTAssertNil(([Reply create:@{@"post_id": @999, @"body": @"dangling"} error:&error]));
     KTAssertEqual(error.code & 0xff, 19); // FOREIGN KEY constraint failed
 }
+
+KAMO_TEST(RelationsOfAnUnsavedModelAreEmpty) {
+    SeedBlog();
+    User *fresh = [User new];
+    KamoQuery *posts = [fresh posts];
+    KTAssertTrue([posts.SQL rangeOfString:@"IS NULL"].location == NSNotFound);
+    KTAssertEqual([posts all].count, 0);       // not the "Orphan" post, whose user_id is NULL
+    KTAssertEqual([posts count], 0);
+    KTAssertNil([[fresh profile] first]);
+    KTAssertEqual([[fresh posts] delete], 0);
+    KTAssertNotNil([Post findBy:@"title" value:@"Orphan"]);
+
+    Post *orphan = [Post findBy:@"title" value:@"Orphan"];
+    KTAssertTrue([[orphan author].SQL rangeOfString:@"IS NULL"].location == NSNotFound);
+    KTAssertNil([[orphan author] first]);
+    // Preloading still works from those parents.
+    NSArray<Post *> *loaded = [[[Post query] preload:@"author"] orderBy:@"id"].all;
+    KTAssertEqualObjects([(User *)[loaded[0] preloaded:@"author"] name], @"Ada");
+}
+
+KAMO_TEST(RelationsPreloadBlockAppliesToDottedNames) {
+    SeedBlog();
+    User *ada = [[[[User query] preload:@"posts.replies" query:^(KamoQuery *q) {
+        [q where:@"body" equals:@"Nice"];
+    }] where:@"name" equals:@"Ada"] first];
+    NSArray<Post *> *posts = [ada preloaded:@"posts"];
+    KTAssertEqual(posts.count, 3);
+    KTAssertEqualObjects([[posts[0] preloaded:@"replies"] valueForKey:@"body"], @[@"Nice"]);
+}
+
+KAMO_TEST(RelationsPreloadLimitIsPerParent) {
+    SeedBlog();
+    NSArray<User *> *users = [[[[User query] preload:@"posts" query:^(KamoQuery *q) {
+        [[q orderBy:@"id"] limit:2];
+    }] orderBy:@"id"] all];
+    KTAssertEqualObjects([[users[0] preloaded:@"posts"] valueForKey:@"title"], (@[@"A1", @"A2"]));
+    KTAssertEqualObjects([[users[1] preloaded:@"posts"] valueForKey:@"title"], (@[@"B1"]));
+    KTAssertEqualObjects([users[2] preloaded:@"posts"], @[]);
+    Post *first = [users[0] preloaded:@"posts"][0];
+    KTAssertNil([first attribute:@"kamo_row"]);
+    KTAssertNil(first.extras[@"kamo_row"]);
+
+    users = [[[[User query] preload:@"posts" query:^(KamoQuery *q) {
+        [[[q orderByDesc:@"id"] limit:1] offset:1];
+    }] orderBy:@"id"] all];
+    KTAssertEqualObjects([[users[0] preloaded:@"posts"] valueForKey:@"title"], (@[@"A2"]));
+    KTAssertEqualObjects([users[1] preloaded:@"posts"], @[]);
+
+    // Nested preloads below a limited one still run.
+    users = [[[[[User query] preload:@"posts" query:^(KamoQuery *q) { [q limit:1]; }]
+              preload:@"posts.replies"] orderBy:@"id"] all];
+    Post *a1 = [users[0] preloaded:@"posts"][0];
+    KTAssertEqualObjects(a1.title, @"A1");
+    KTAssertEqual([[a1 preloaded:@"replies"] count], 2);
+}
+
+KAMO_TEST(RelationsOrWhereStaysInsideTheRelation) {
+    SeedBlog();
+    User *ada = [User findBy:@"name" value:@"Ada"];
+    KamoQuery *query = [[[ada posts] where:@"title" equals:@"A1"] orWhere:@"title" equals:@"B1"];
+    KTAssertEqualObjects([query pluck:@"title"], (@[@"A1"]));
+    KTAssertEqual([[[[ada posts] where:@"title" equals:@"A2"] orWhere:@"title" equals:@"B1"] delete], 1);
+    KTAssertNotNil([Post findBy:@"title" value:@"B1"]);
+    KTAssertNil([Post findBy:@"title" value:@"A2"]);
+    KTAssertEqual([[[[ada posts] where:@"title" equals:@"A3"] orWhere:@"title" equals:@"B1"]
+                   update:@{@"title": @"changed"}], 1);
+    KTAssertNotNil([Post findBy:@"title" value:@"B1"]);
+}

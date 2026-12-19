@@ -147,3 +147,12 @@ KAMO_TEST(QueryCopiesAreIndependent) {
     KTAssertNotNil([base first]);
     KTAssertEqual([base all].count, 3); // first did not add a limit to base
 }
+
+KAMO_TEST(QuerySelectRawReplacesTheDefaultColumns) {
+    SeededDatabase();
+    KamoQuery *count = [[KamoQuery table:@"posts"] selectRaw:@"COUNT(*) AS n"];
+    KTAssertEqualObjects(count.SQL, @"SELECT COUNT(*) AS n FROM \"posts\"");
+    KTAssertEqualObjects(count.all, (@[@{@"n": @5}]));
+    KamoQuery *both = [[[KamoQuery table:@"posts"] select:@[@"posts.*"]] selectRaw:@"length(title) AS size"];
+    KTAssertEqualObjects(both.SQL, @"SELECT \"posts\".*, length(title) AS size FROM \"posts\"");
+}

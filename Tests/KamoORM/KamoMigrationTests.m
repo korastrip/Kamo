@@ -193,6 +193,31 @@ KAMO_TEST(SchemaBuildsColumnsAndConstraints) {
     KTAssertFalse([schema hasTable:@"products"]);
 }
 
+KAMO_TEST(SchemaBigIncrementsIsDistinctAndAutoIncrements) {
+    KamoDatabase *db = EmptyDatabase();
+    KamoSchemaBuilder *schema = [[KamoSchemaBuilder alloc] initWithDatabase:db];
+    __block KamoColumnBuilder *big = nil, *small = nil;
+    [schema createTable:@"events" with:^(KamoTableBuilder *table) {
+        big = [table bigIncrements:@"id"];
+        [table string:@"name"];
+    }];
+    [schema createTable:@"tags" with:^(KamoTableBuilder *table) {
+        small = [table increments:@"id"];
+    }];
+    KTAssertEqualObjects(big.type, @"BIGINT");
+    KTAssertEqualObjects(small.type, @"INTEGER");
+
+    // Still SQLite's auto-incremented rowid: ids are never reused.
+    [db execute:@"INSERT INTO events (name) VALUES ('a'), ('b')" params:nil error:NULL];
+    [db execute:@"DELETE FROM events WHERE id = 2" params:nil error:NULL];
+    NSNumber *rowId = [db insert:@"INSERT INTO events (name) VALUES ('c')" params:nil error:NULL];
+    KTAssertEqualObjects(rowId, @3);
+    NSDictionary *sequence = [db query:@"SELECT seq FROM sqlite_sequence WHERE name = 'events'" params:nil error:NULL].firstObject;
+    KTAssertEqualObjects(sequence[@"seq"], @3);
+    NSString *sql = [db query:@"SELECT sql FROM sqlite_master WHERE name = 'events'" params:nil error:NULL].firstObject[@"sql"];
+    KTAssertContains(sql, @"\"id\" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL");
+}
+
 KAMO_TEST(SchemaRejectsInvalidDefinitions) {
     KamoDatabase *db = EmptyDatabase();
     KamoSchemaBuilder *schema = [[KamoSchemaBuilder alloc] initWithDatabase:db];
@@ -293,6 +318,31 @@ KAMO_TEST(CommandsRunAgainstTheAppDatabase) {
     KTAssertContains(errors, @"(SQL: THIS IS NOT SQL)");
     KTAssertEqual([errors componentsSeparatedByString:@"THIS IS NOT SQL"].count, (NSUInteger)2);
     KTAssertEqual(([app runWithArguments:@[@"app", @"migration:reset"]]), 0);
+
+    // Production: db:seed needs --force like the destructive commands.
+    KamoEnv *env = app.env;
+    NSString *savedEnv = [env get:@"KAMO_ENV"];
+    [env set:@"KAMO_ENV" value:@"production"];
+    [errors setString:@""];
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:run"]]), 0);
+    KTAssertEqual(([app runWithArguments:@[@"app", @"db:seed", @"UsersSeeder"]]), 1);
+    KTAssertContains(errors, @"db:seed is destructive; pass --force to run it in production.");
+    KTAssertEqual([[User query] count], 0);
+    KTAssertEqual(([app runWithArguments:@[@"app", @"db:seed", @"UsersSeeder", @"--force"]]), 0);
+    KTAssertEqual([[User query] count], 1);
+    KTAssertEqual(([app runWithArguments:@[@"app", @"migration:reset", @"--force"]]), 0);
+    [env set:@"KAMO_ENV" value:savedEnv];
+
+    // Help shows each command's real options and the program as it was started.
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[@"./build/debug/app", @"migration:fresh", @"--help"]]), 0);
+    KTAssertContains(output, @"Usage:\n  ./build/debug/app migration:fresh [--seed] [--force]\n");
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[@"./app", @"help", @"db:seed"]]), 0);
+    KTAssertContains(output, @"Usage:\n  ./app db:seed [<SeederClass>...] [--force]\n");
+    [output setString:@""];
+    KTAssertEqual(([app runWithArguments:@[@"./app", @"migration:status", @"-h"]]), 0);
+    KTAssertContains(output, @"Usage:\n  ./app migration:status\n");
 
     [KamoDatabase setDefaultDatabase:nil];
 }

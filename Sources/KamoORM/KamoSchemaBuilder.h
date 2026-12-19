@@ -8,6 +8,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// Columns are NOT NULL unless `nullable` is applied.
 @interface KamoColumnBuilder : NSObject
 @property (nonatomic, copy, readonly) NSString *name;
+/// The declared type: INTEGER, BIGINT, VARCHAR(255)... bigIncrements columns
+/// say BIGINT, but are written as INTEGER PRIMARY KEY AUTOINCREMENT, the only
+/// form SQLite accepts for an auto-incremented rowid (already 64-bit).
+@property (nonatomic, copy, readonly) NSString *type;
 - (instancetype)nullable;
 - (instancetype)notNullable;
 /// NSString, NSNumber (booleans become 0/1), NSDate or NSNull.
@@ -32,6 +36,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// INTEGER PRIMARY KEY AUTOINCREMENT (an alias of the rowid).
 - (KamoColumnBuilder *)increments:(NSString *)name;
+/// Type BIGINT, for code that reads the schema or targets other databases;
+/// the SQL is the same as increments: (SQLite's rowid is 64-bit either way).
 - (KamoColumnBuilder *)bigIncrements:(NSString *)name;
 /// VARCHAR(255) (SQLite does not enforce the length).
 - (KamoColumnBuilder *)string:(NSString *)name;

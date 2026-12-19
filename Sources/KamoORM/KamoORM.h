@@ -21,9 +21,9 @@ NS_ASSUME_NONNULL_BEGIN
 ///     migration:status                  list migrations
 ///     migration:reset [--force]         roll back every batch
 ///     migration:fresh [--seed] [--force] drop all tables, migrate (and seed)
-///     db:seed [SeederClass ...]         run seeders
+///     db:seed [SeederClass ...] [--force] run seeders
 ///
-/// --force is required in production for the destructive commands.
+/// --force is required in production for the destructive commands and db:seed.
 + (void)registerCommandsWithApplication:(KamoApplication *)app;
 
 @end

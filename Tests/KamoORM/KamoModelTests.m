@@ -357,3 +357,86 @@ KAMO_TEST(ModelsWorkFromManyThreads) {
     KTAssertEqual([[Post query] count], 200);
     KTAssertEqual([[NSSet setWithArray:[[Post query] pluck:@"id"]] count], 200);
 }
+
+@interface ORMStrictPost : Post
+@end
+
+@implementation ORMStrictPost
++ (NSString *)tableName { return @"posts"; }
+- (void)beforeSave {
+    [super beforeSave];
+    if ([self.title isEqualToString:@"boom"]) [NSException raise:NSInvalidArgumentException format:@"title is reserved"];
+    if ([self.title isEqualToString:@"abort"]) KamoAbort(422, @"nope");
+}
+- (void)afterDelete {
+    [super afterDelete];
+    [NSException raise:@"AuditFailed" format:@"audit log is down"];
+}
+@end
+
+KAMO_TEST(ModelHookExceptionsBecomeErrors) {
+    ORMSetUpDatabase();
+    NSError *error = nil;
+    KTAssertNil(([ORMStrictPost create:@{@"title": @"boom"} error:&error]));
+    KTAssertEqualObjects(error.domain, KamoDatabaseErrorDomain);
+    KTAssertEqual(error.code, KamoDatabaseErrorException);
+    KTAssertContains(error.localizedDescription, @"ORMStrictPost beforeSave failed: title is reserved");
+    KTAssertEqual([[Post query] count], 0);
+
+    ORMStrictPost *post = [ORMStrictPost create:@{@"title": @"fine"} error:NULL];
+    KTAssertNotNil(post);
+    post.title = @"boom";
+    error = nil;
+    KTAssertFalse([post save:&error]);
+    KTAssertContains(error.localizedDescription, @"title is reserved");
+    KTAssertEqualObjects([[Post find:post.id] title], @"fine");
+
+    error = nil;
+    KTAssertFalse([post delete:&error]);   // the row is gone, the after hook failed
+    KTAssertContains(error.localizedDescription, @"afterDelete failed: audit log is down");
+    KTAssertEqual([[Post query] count], 0);
+
+    // KamoAbort is request control flow: it is not swallowed.
+    ORMStrictPost *aborting = [ORMStrictPost new];
+    aborting.title = @"abort";
+    KTAssertThrows([aborting save:NULL]);
+}
+
+KAMO_TEST(ModelSaveWithNothingToWriteRunsNoHook) {
+    ORMSetUpDatabase();
+    Post *post = [Post create:@{@"title": @"Clean"} error:NULL];
+    [ORMHookLog() removeAllObjects];
+    NSError *error = nil;
+    KTAssertTrue([post save:&error]);
+    KTAssertNil(error);
+    KTAssertEqualObjects(ORMHookLog(), @[]);
+    Post *loaded = [Post find:post.id];
+    KTAssertTrue([loaded save:NULL]);
+    KTAssertEqualObjects(ORMHookLog(), @[]);
+    loaded.views = 3;
+    KTAssertTrue([loaded save:NULL]);
+    KTAssertEqualObjects(ORMHookLog(), (@[@"beforeSave", @"beforeUpdate", @"afterUpdate", @"afterSave"]));
+}
+
+KAMO_TEST(ModelWritesTargetTheLoadedRow) {
+    ORMSetUpDatabase();
+    User *ada = [User create:@{@"email": @"ada@example.com", @"name": @"Ada"} error:NULL];
+    User *bob = [User create:@{@"email": @"bob@example.com", @"name": @"Bob"} error:NULL];
+    NSNumber *adaId = ada.id;
+
+    // Changing the key does not redirect the UPDATE to Bob's row.
+    ada.id = bob.id;
+    ada.name = @"Ada L.";
+    NSError *error = nil;
+    KTAssertFalse([ada save:&error]);   // UPDATE ... SET id = <bob> WHERE id = <ada>: unique key
+    KTAssertEqualObjects([User find:bob.id].name, @"Bob");
+    KTAssertEqualObjects([User find:adaId].name, @"Ada");
+
+    // refresh: and delete: also use the loaded key.
+    KTAssertTrue([ada refresh:NULL]);
+    KTAssertEqualObjects(ada.id, adaId);
+    ada.id = bob.id;
+    KTAssertTrue([ada delete:NULL]);
+    KTAssertNil([User find:adaId]);
+    KTAssertNotNil([User find:bob.id]);
+}

@@ -24,7 +24,7 @@ is used as is; `:memory:` works. The parent directory is created if needed.
 | `migration:status`              | list migrations: name, batch, ran/pending/missing |
 | `migration:reset [--force]`     | roll back every batch |
 | `migration:fresh [--seed] [--force]` | drop every table, run all migrations (then seeders) |
-| `db:seed [SeederClass ...]`     | run all seeders (sorted by class name) or the named ones |
+| `db:seed [SeederClass ...] [--force]` | run all seeders (sorted by class name) or the named ones |
 
 Commands write through `app.terminal`, Artisan style, and return 0 on
 success, 1 on failure (an `ERROR` badge on stderr, with the SQL when there is
@@ -43,14 +43,17 @@ database.`, a `Dropping all tables` row, then as run), `db:seed` (`Seeding
 database.`, one row per seeder; `No seeders found.`), `migration:status`
 (`Migration name ..... Batch / Status`, then `[1] Ran`, `Pending` or
 `[1] Missing` per migration; `No migrations found.`). With `KAMO_ENV=production`, rollback/reset/fresh
-refuse to run without `--force`.
+and `db:seed` refuse to run without `--force`.
 
 ## KamoDatabase
 
-One SQLite connection guarded by a recursive lock: every call is serialized,
-a transaction block holds the lock for its whole duration, and calls made
-from inside the block on the same thread re-enter it. WAL, `foreign_keys=ON`,
-busy timeout 5 s.
+One writer connection guarded by a recursive lock: writes are serialized, a
+transaction block holds the lock for its whole duration, and calls made from
+inside the block on the same thread re-enter it. Plain SELECTs from other
+threads run on a pool of read-only connections (`readConnectionLimit`,
+default 4), in parallel, and see committed data only. Inside `withLock:` or a
+transaction, reads use the writer. `:memory:` databases have no readers. WAL,
+`foreign_keys=ON`, busy timeout 5 s.
 
 ```objc
 KamoDatabase *db = [KamoDatabase databaseWithPath:@"/tmp/app.sqlite3" error:&error];
@@ -68,10 +71,16 @@ NSNumber *rowId = [db insert:@"INSERT INTO tags (name) VALUES (?)" params:@[@"ob
 ```
 
 `transaction:error:` returns YES once committed. A block that returns NO gives
-the error `KamoDatabaseErrorRolledBack` (the block cannot hand back an error of
-its own: capture it in a `__block` variable); a failed `BEGIN` or `COMMIT`
-gives SQLite's error, after a rollback. A block that raises is rolled back and
-the exception re-raised.
+the error `KamoDatabaseErrorRolledBack`; a failed `BEGIN` or `COMMIT` gives
+SQLite's error, after a rollback. A block that raises is rolled back and the
+exception re-raised. To hand back the block's own error, use
+`transactionWithErrorBlock:error:`, whose block also receives an `NSError **`:
+
+```objc
+[db transactionWithErrorBlock:^BOOL(KamoDatabase *db, NSError **blockError) {
+    return [db execute:@"UPDATE accounts SET balance = balance - 10 WHERE id = ?" params:@[@1] error:blockError];
+} error:&error];   // error is the UPDATE's error, not KamoDatabaseErrorRolledBack
+```
 
 Bound values: `NSString`, `NSNumber` (integer, double, bool -> 0/1), `NSData`
 (blob), `NSNull`/nil (NULL), `NSDate` (ISO-8601 UTC text
@@ -191,10 +200,19 @@ return post;  // JSONRepresentation: snake_case keys, hidden removed,
               // dates as ISO-8601, data as base64, preloaded relations included
 ```
 
+Updates, `refresh:` and `delete:` target the row the model was loaded from
+(or last saved to): changing `id` on a loaded model does not redirect them to
+another row.
+
 Hooks (override, call nothing): `beforeSave`, `afterSave`, `beforeCreate`,
 `afterCreate`, `beforeUpdate`, `afterUpdate`, `beforeDelete`, `afterDelete`.
 Order: beforeSave -> beforeCreate/beforeUpdate -> write -> afterCreate/afterUpdate
--> afterSave. Raise from a before hook to abort.
+-> afterSave. `save:` on a persisted model with no changes writes nothing and
+runs no hook. Raise from a hook to fail: `save:`/`delete:` return NO with a
+`KamoDatabaseErrorException` error whose message carries the reason ("Post
+beforeSave failed: title is required"). A before hook stops the write; an
+after hook runs once the row is written, which stays. `KamoAbort()` raised in
+a hook is not converted: it still ends the request.
 
 ### Relationships
 
@@ -205,6 +223,11 @@ Declare a method returning the helper's query:
 - (KamoQuery<Profile *> *)profile { return [self hasOne:Profile.class]; }      // profiles.user_id = self.id
 - (KamoQuery<User *> *)author  { return [self belongsTo:User.class foreignKey:@"user_id"]; }
 ```
+
+The relation's own condition is ANDed with everything you add as one group:
+`[[[user posts] where:@"a" equals:x] orWhere:@"b" equals:y]` is
+`user_id = ? AND (a = ? OR b = ?)`, so reads, `update:` and `delete` never
+reach another owner's rows.
 
 Default foreign keys: `hasMany`/`hasOne` -> `<snake owner class>_id` on the
 related table; `belongsTo` -> `<snake related class>_id` on this table. Full
@@ -268,7 +291,9 @@ execute immediately and raise on error (the migrator rolls back and reports it).
 `schema.database` is available for data changes.
 
 Columns are `NOT NULL` unless `nullable`. Column types: `increments`,
-`bigIncrements` (INTEGER PRIMARY KEY AUTOINCREMENT), `string:` /
+`bigIncrements` (both INTEGER PRIMARY KEY AUTOINCREMENT in SQL, the only
+auto-incremented rowid SQLite accepts, already 64-bit; `column.type` says
+INTEGER or BIGINT), `string:` /
 `string:length:`, `text`, `integer`, `bigInteger`, `boolean`, `float`,
 `double`, `decimal:` / `decimal:precision:scale:`, `date`, `datetime`,
 `timestamp`, `json`, `blob`, `uuid`; `timestamps` adds nullable `created_at`

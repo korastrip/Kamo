@@ -57,7 +57,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Replaces the selected columns (default `table.*`).
 - (instancetype)select:(NSArray<NSString *> *)columns;
-/// Adds a raw expression to the select list: @"COUNT(*) AS total".
+/// Adds a raw expression to the select list: @"COUNT(*) AS total". Like
+/// select:, it replaces the default `table.*`; keep the columns with
+/// [[query select:@[@"posts.*"]] selectRaw:...].
 - (instancetype)selectRaw:(NSString *)expression;
 
 #pragma mark Conditions
@@ -104,7 +106,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// the name of a model method returning a relationship query (see
 /// -[KamoModel hasMany:]); "posts.comments" also loads the posts' comments.
 - (instancetype)preload:(NSString *)relation;
-/// Same, with extra constraints on the related query.
+/// Same, with extra constraints on the related query (for a dotted name, on
+/// its last relation: "author.profile" constrains the profiles). A limit or
+/// offset applies to each parent: [q limit:3] loads up to 3 rows per parent.
 - (instancetype)preload:(NSString *)relation query:(nullable void (^)(KamoQuery *query))block;
 
 #pragma mark Running

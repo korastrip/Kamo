@@ -196,3 +196,105 @@ KAMO_TEST(DatabaseExecutesScripts) {
     KTAssertFalse([db executeScript:@"INSERT INTO nope VALUES (1)" error:&error]);
     KTAssertContains(error.localizedDescription, @"nope");
 }
+
+KAMO_TEST(DatabaseTransactionBlockReportsItsOwnError) {
+    KamoDatabase *db = MemoryDatabase();
+    [db execute:@"CREATE TABLE t (v NOT NULL)" params:nil error:NULL];
+
+    NSError *error = nil;
+    BOOL ok = [db transactionWithErrorBlock:^BOOL(KamoDatabase *tx, NSError **blockError) {
+        [tx execute:@"INSERT INTO t VALUES (1)" params:nil error:NULL];
+        return [tx execute:@"INSERT INTO t VALUES (NULL)" params:nil error:blockError];
+    } error:&error];
+    KTAssertFalse(ok);
+    KTAssertEqual(error.code & 0xff, 19); // the NOT NULL failure, not KamoDatabaseErrorRolledBack
+    KTAssertContains(error.localizedDescription, @"NOT NULL");
+
+    ok = [db transactionWithErrorBlock:^BOOL(KamoDatabase *tx, NSError **blockError) {
+        [tx execute:@"INSERT INTO t VALUES (2)" params:nil error:NULL];
+        return NO;
+    } error:&error];
+    KTAssertFalse(ok);
+    KTAssertEqual(error.code, KamoDatabaseErrorRolledBack);
+
+    error = nil;
+    ok = [db transactionWithErrorBlock:^BOOL(KamoDatabase *tx, NSError **blockError) {
+        return [tx execute:@"INSERT INTO t VALUES (3)" params:nil error:blockError];
+    } error:&error];
+    KTAssertTrue(ok);
+    KTAssertNil(error);
+    KTAssertEqualObjects([[db query:@"SELECT v FROM t" params:nil error:NULL] valueForKey:@"v"], @[@3]);
+}
+
+KAMO_TEST(DatabaseReadsDoNotWaitForTheWriter) {
+    NSString *path = TempPath(@"readers.sqlite3");
+    [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+    KamoDatabase *db = [KamoDatabase databaseWithPath:path error:NULL];
+    KTAssertEqual(db.readConnectionLimit, 4);
+    [db execute:@"CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER)" params:nil error:NULL];
+    [db execute:@"INSERT INTO t (n) VALUES (1)" params:nil error:NULL];
+
+    // Another thread reads while this one holds the writer inside a transaction:
+    // it does not block, and does not see the uncommitted row.
+    __block NSArray *seen = nil;
+    __block long waited = -1;
+    BOOL ok = [db transaction:^BOOL(KamoDatabase *tx) {
+        [tx execute:@"INSERT INTO t (n) VALUES (2)" params:nil error:NULL];
+        KTAssertEqual([[tx query:@"SELECT COUNT(*) AS c FROM t" params:nil error:NULL].firstObject[@"c"] integerValue], 2);
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            seen = [db query:@"SELECT n FROM t ORDER BY n" params:nil error:NULL];
+            dispatch_semaphore_signal(done);
+        });
+        waited = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+        return YES;
+    } error:NULL];
+    KTAssertTrue(ok);
+    KTAssertEqual(waited, 0);
+    KTAssertEqualObjects([seen valueForKey:@"n"], @[@1]);
+    KTAssertEqualObjects([[db query:@"SELECT n FROM t ORDER BY n" params:nil error:NULL] valueForKey:@"n"], (@[@1, @2]));
+
+    // Writes through -query: still go to the writer.
+    NSArray *returned = [db query:@"INSERT INTO t (n) VALUES (3) RETURNING n" params:nil error:NULL];
+    KTAssertEqualObjects([returned valueForKey:@"n"], @[@3]);
+    NSError *error = nil;
+    KTAssertNil([db query:@"SELECT * FROM missing" params:nil error:&error]);
+    KTAssertContains(error.localizedDescription, @"missing");
+
+    // Many threads reading and writing at once.
+    __block int failures = 0;
+    NSLock *lock = [NSLock new];
+    dispatch_apply(8, dispatch_get_global_queue(0, 0), ^(size_t worker) {
+        for (int i = 0; i < 40; i++) {
+            BOOL wrote = worker % 2 == 0
+                ? [db execute:@"INSERT INTO t (n) VALUES (?)" params:@[@(i)] error:NULL]
+                : [db query:@"SELECT COUNT(*) AS c FROM t" params:nil error:NULL].count == 1;
+            if (!wrote) {
+                [lock lock];
+                failures++;
+                [lock unlock];
+            }
+        }
+    });
+    KTAssertEqual(failures, 0);
+    KTAssertEqual([[db query:@"SELECT COUNT(*) AS c FROM t" params:nil error:NULL].firstObject[@"c"] integerValue], 163);
+
+    // No readers: everything waits for the writer, as before.
+    db.readConnectionLimit = 0;
+    KTAssertEqual([[db query:@"SELECT COUNT(*) AS c FROM t" params:nil error:NULL].firstObject[@"c"] integerValue], 163);
+    [db close];
+    KTAssertNil([db query:@"SELECT 1" params:nil error:&error]);
+    KTAssertEqual(error.code, KamoDatabaseErrorClosed);
+}
+
+KAMO_TEST(DatabaseBindsStringsWithNULs) {
+    KamoDatabase *db = MemoryDatabase();
+    [db execute:@"CREATE TABLE t (v TEXT)" params:nil error:NULL];
+    NSString *value = [NSString stringWithFormat:@"a%Cb é", (unichar)0];
+    KTAssertTrue([db execute:@"INSERT INTO t VALUES (?)" params:@[value] error:NULL]);
+    NSArray *rows = [db query:@"SELECT v, length(CAST(v AS BLOB)) AS n FROM t" params:nil error:NULL];
+    KTAssertEqualObjects(rows[0][@"n"], @6);
+    KTAssertEqualObjects(rows[0][@"v"], value);
+    rows = [db query:@"SELECT count(*) AS c FROM t WHERE v = ?" params:@[@"a"] error:NULL];
+    KTAssertEqualObjects(rows[0][@"c"], @0);
+}

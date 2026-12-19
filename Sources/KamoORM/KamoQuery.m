@@ -201,7 +201,6 @@ static BOOL KamoIsNull(id value) {
 }
 
 - (instancetype)selectRaw:(NSString *)expression {
-    if (_columns.count == 0) [_columns addObject:[KamoORMQuoteName(_tableName) stringByAppendingString:@".*"]];
     [_columns addObject:expression];
     return self;
 }
@@ -320,7 +319,13 @@ static BOOL KamoIsNull(id value) {
 }
 
 - (void)addRelationConstraint:(NSString *)column value:(id)value {
-    [self where:column equals:value];
+    if (KamoIsNull(value)) {
+        // An unsaved (or unlinked) model has no related rows: `column IS NULL`
+        // would match every orphan row instead.
+        [self addWhere:@"0 = 1" bindings:nil isOr:NO];
+    } else {
+        [self where:column equals:value];
+    }
     _wheres.lastObject.relationConstraint = YES;
 }
 
@@ -397,14 +402,30 @@ static BOOL KamoIsNull(id value) {
 
 #pragma mark Compiling
 
+// Relation constraints (`user_id = ?` on [user posts]) are ANDed with the
+// user's conditions as a group: `user_id = ? AND (a = ? OR b = ?)`, so an
+// orWhere can never reach another parent's rows.
 - (NSString *)compileWhereInto:(NSMutableArray *)bindings {
-    NSMutableString *sql = [NSMutableString new];
+    NSMutableArray<NSString *> *constraints = [NSMutableArray new];
+    NSMutableString *user = [NSMutableString new];
+    NSMutableArray *userBindings = [NSMutableArray new];
+    NSUInteger userCount = 0;
     for (KamoORMWhere *where in _wheres) {
-        if (sql.length) [sql appendString:where.isOr ? @" OR " : @" AND "];
-        [sql appendString:where.sql];
-        [bindings addObjectsFromArray:where.bindings];
+        if (where.relationConstraint) {
+            [constraints addObject:where.sql];
+            [bindings addObjectsFromArray:where.bindings];
+            continue;
+        }
+        if (user.length) [user appendString:where.isOr ? @" OR " : @" AND "];
+        [user appendString:where.sql];
+        [userBindings addObjectsFromArray:where.bindings];
+        userCount++;
     }
-    return sql;
+    [bindings addObjectsFromArray:userBindings];
+    if (constraints.count == 0) return user;
+    NSString *sql = [constraints componentsJoinedByString:@" AND "];
+    if (userCount == 0) return sql;
+    return [NSString stringWithFormat:@"%@ AND (%@)", sql, user];
 }
 
 // FROM ... JOIN ... WHERE ...
@@ -576,6 +597,49 @@ static BOOL KamoIsNull(id value) {
 
 #pragma mark Eager loading
 
+// -all for a preload chunk. A limit or offset (from the relationship method or
+// the preload block) applies to each parent's rows, not to the whole chunk:
+// rows are numbered per `partitionKey` with a window function.
+- (NSArray *)allPerParent:(NSString *)partitionKey {
+    if (_limit < 0 && _offset < 0) return [self all];
+
+    KamoQuery *inner = [self copy];
+    inner->_limit = -1;
+    inner->_offset = -1;
+    [inner->_orders removeAllObjects];
+    [inner->_preloads removeAllObjects];
+    NSString *ordering = _orders.count
+        ? [_orders componentsJoinedByString:@", "]
+        : [NSString stringWithFormat:@"%@.%@", KamoORMQuoteName(_tableName),
+           KamoORMQuoteName(_modelClass ? [_modelClass primaryKey] : @"rowid")];
+    NSString *window = [NSString stringWithFormat:@"ROW_NUMBER() OVER (PARTITION BY %@ ORDER BY %@) AS kamo_row",
+                        [self columnSQL:partitionKey], ordering];
+    if (inner->_columns.count == 0) [inner->_columns addObject:[KamoORMQuoteName(_tableName) stringByAppendingString:@".*"]];
+    [inner->_columns addObject:window];
+
+    NSMutableArray *bindings = [NSMutableArray new];
+    NSInteger offset = MAX(_offset, (NSInteger)0);
+    NSMutableString *sql = [NSMutableString stringWithFormat:@"SELECT * FROM (%@) WHERE kamo_row > ?",
+                            [inner compileSelectInto:bindings]];
+    [bindings addObject:@(offset)];
+    if (_limit >= 0) {
+        [sql appendString:@" AND kamo_row <= ?"];
+        [bindings addObject:@(offset + _limit)];
+    }
+    [sql appendString:@" ORDER BY kamo_row"];
+
+    NSArray<NSDictionary *> *rows = [self rowsForSQL:sql bindings:bindings];
+    if (!_modelClass) return rows;
+    NSMutableArray *models = [NSMutableArray arrayWithCapacity:rows.count];
+    for (NSDictionary *row in rows) {
+        NSMutableDictionary *columns = [row mutableCopy];
+        [columns removeObjectForKey:@"kamo_row"];
+        [models addObject:[_modelClass modelFromRow:columns]];
+    }
+    if (_preloads.count && models.count) [self preloadRelations:_preloads onto:models];
+    return models;
+}
+
 - (void)preloadRelation:(NSString *)relation onto:(NSArray<KamoModel *> *)models {
     KamoORMPreload *preload = [KamoORMPreload new];
     preload.name = relation;
@@ -586,9 +650,10 @@ static BOOL KamoIsNull(id value) {
     if (models.count == 0) return;
     Class modelClass = [models.firstObject class];
 
-    // Group "posts", "posts.comments" under "posts".
+    // Group "posts", "posts.comments" under "posts". A block given with a
+    // dotted name constrains its last relation, so it travels with the rest.
     NSMutableArray<NSString *> *order = [NSMutableArray new];
-    NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *nested = [NSMutableDictionary new];
+    NSMutableDictionary<NSString *, NSMutableArray<KamoORMPreload *> *> *nested = [NSMutableDictionary new];
     NSMutableDictionary<NSString *, NSMutableArray *> *blocks = [NSMutableDictionary new];
     for (KamoORMPreload *preload in preloads) {
         NSRange dot = [preload.name rangeOfString:@"."];
@@ -599,7 +664,10 @@ static BOOL KamoIsNull(id value) {
             blocks[head] = [NSMutableArray new];
         }
         if (dot.location != NSNotFound) {
-            [nested[head] addObject:[preload.name substringFromIndex:NSMaxRange(dot)]];
+            KamoORMPreload *rest = [KamoORMPreload new];
+            rest.name = [preload.name substringFromIndex:NSMaxRange(dot)];
+            rest.block = preload.block;
+            [nested[head] addObject:rest];
         } else if (preload.block) {
             [blocks[head] addObject:preload.block];
         }
@@ -615,7 +683,7 @@ static BOOL KamoIsNull(id value) {
             return w.relationConstraint;
         }];
         [base->_wheres removeObjectsAtIndexes:own];
-        for (NSString *rest in nested[name]) [base preload:rest];
+        for (KamoORMPreload *rest in nested[name]) [base preload:rest.name query:rest.block];
         for (void (^block)(KamoQuery *) in blocks[name]) block(base);
 
         NSMutableArray *keys = [NSMutableArray new];
@@ -634,7 +702,7 @@ static BOOL KamoIsNull(id value) {
             NSUInteger length = MIN(KamoPreloadChunkSize, keys.count - start);
             KamoQuery *chunkQuery = [[base copy] whereIn:relation.relatedKey
                                                   values:[keys subarrayWithRange:NSMakeRange(start, length)]];
-            for (KamoModel *related in [chunkQuery all]) {
+            for (KamoModel *related in [chunkQuery allPerParent:relation.relatedKey]) {
                 id key = [related databaseValueForColumn:relation.relatedKey];
                 if (!key) continue;
                 NSString *keyString = KamoORMKeyString(key);

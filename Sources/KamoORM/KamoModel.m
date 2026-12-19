@@ -432,6 +432,18 @@ static NSMutableDictionary<NSString *, KamoORMModelInfo *> *gInfoCache;
     return [self databaseValueForColumn:[[self class] primaryKey]];
 }
 
+// The key of the row this model was loaded from or last saved to. Updates,
+// deletes and refreshes target it, so changing `id` on a loaded model cannot
+// make save: overwrite another row.
+- (id)storedPrimaryKeyValue {
+    if (_persisted) {
+        KamoORMModelProperty *property = [[self class] propertyForName:[[self class] primaryKey]];
+        id original = property ? _original[property.name] : nil;
+        if (original && original != (id)[NSNull null]) return original;
+    }
+    return self.primaryKeyValue;
+}
+
 - (BOOL)isPersisted { return _persisted; }
 - (BOOL)isDeleted { return _deleted; }
 
@@ -509,24 +521,53 @@ static NSError *KamoModelError(NSInteger code, NSString *message) {
     }
 }
 
+// Runs one hook. An exception it raises becomes the error save:/delete:
+// return (KamoDatabaseErrorException), so callers checking the NSError see it.
+// KamoAbort and self-rendering exceptions are request control flow: they
+// still propagate to the application.
+- (BOOL)runHook:(SEL)hook error:(NSError **)error {
+    @try {
+        void (*function)(id, SEL) = (void (*)(id, SEL))[self methodForSelector:hook];
+        function(self, hook);
+        return YES;
+    } @catch (id exception) {
+        if ([exception isKindOfClass:[KamoHTTPException class]] ||
+            KamoConformsToProtocol(exception, @protocol(KamoSelfRenderingException))) {
+            @throw exception;
+        }
+        if (error) {
+            BOOL isException = [exception isKindOfClass:[NSException class]];
+            NSString *reason = isException ? ([exception reason] ?: [exception name]) : [exception description];
+            NSString *message = [NSString stringWithFormat:@"%@ %@ failed: %@", NSStringFromClass([self class]),
+                                 NSStringFromSelector(hook), reason ?: @"exception"];
+            NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey];
+            NSError *underlying = isException ? [exception userInfo][NSUnderlyingErrorKey] : nil;
+            if ([underlying isKindOfClass:[NSError class]]) info[NSUnderlyingErrorKey] = underlying;
+            *error = [NSError errorWithDomain:KamoDatabaseErrorDomain code:KamoDatabaseErrorException userInfo:info];
+        }
+        return NO;
+    }
+}
+
 - (BOOL)save:(NSError **)error {
     if (_deleted) {
         if (error) *error = KamoModelError(KamoDatabaseErrorNotFound, @"cannot save a deleted model");
         return NO;
     }
-    [self beforeSave];
+    // Nothing to write: no statement and no hooks.
+    if (_persisted && !self.isDirty) return YES;
+    if (![self runHook:@selector(beforeSave) error:error]) return NO;
     BOOL ok;
     if (!_persisted) {
-        [self beforeCreate];
+        if (![self runHook:@selector(beforeCreate) error:error]) return NO;
         ok = [self performInsert:error];
-        if (ok) [self afterCreate];
+        if (ok) ok = [self runHook:@selector(afterCreate) error:error];
     } else {
-        if (!self.isDirty) return YES;
-        [self beforeUpdate];
+        if (![self runHook:@selector(beforeUpdate) error:error]) return NO;
         ok = [self performUpdate:error];
-        if (ok) [self afterUpdate];
+        if (ok) ok = [self runHook:@selector(afterUpdate) error:error];
     }
-    if (ok) [self afterSave];
+    if (ok) ok = [self runHook:@selector(afterSave) error:error];
     return ok;
 }
 
@@ -583,7 +624,7 @@ static NSError *KamoModelError(NSInteger code, NSString *message) {
 - (BOOL)performUpdate:(NSError **)error {
     [self touchTimestampsCreating:NO];
     Class cls = [self class];
-    id key = self.primaryKeyValue;
+    id key = [self storedPrimaryKeyValue];
     if (!key) {
         if (error) *error = KamoModelError(KamoDatabaseErrorNotFound, @"cannot update a model without a primary key");
         return NO;
@@ -610,24 +651,23 @@ static NSError *KamoModelError(NSInteger code, NSString *message) {
 
 - (BOOL)delete:(NSError **)error {
     Class cls = [self class];
-    id key = self.primaryKeyValue;
+    id key = [self storedPrimaryKeyValue];
     if (!_persisted || !key) {
         if (error) *error = KamoModelError(KamoDatabaseErrorNotFound, @"cannot delete a model that is not persisted");
         return NO;
     }
-    [self beforeDelete];
+    if (![self runHook:@selector(beforeDelete) error:error]) return NO;
     NSString *sql = [NSString stringWithFormat:@"DELETE FROM %@ WHERE %@ = ?", KamoORMQuoteName([cls tableName]),
                      KamoORMQuoteName([cls primaryKey])];
     if ([[cls database] update:sql params:@[key] error:error] < 0) return NO;
     _persisted = NO;
     _deleted = YES;
-    [self afterDelete];
-    return YES;
+    return [self runHook:@selector(afterDelete) error:error];
 }
 
 - (BOOL)refresh:(NSError **)error {
     Class cls = [self class];
-    id key = self.primaryKeyValue;
+    id key = [self storedPrimaryKeyValue];
     if (!key) {
         if (error) *error = KamoModelError(KamoDatabaseErrorNotFound, @"cannot refresh a model without a primary key");
         return NO;

@@ -24,7 +24,6 @@ static NSString *KamoQuotedList(NSArray<NSString *> *columns) {
 #pragma mark - KamoColumnBuilder
 
 @implementation KamoColumnBuilder {
-    NSString *_type;
     BOOL _increments;
     BOOL _nullable;
     BOOL _unique;
@@ -97,7 +96,11 @@ static NSString *KamoQuotedList(NSArray<NSString *> *columns) {
 - (BOOL)isPrimary { return _primary || _increments; }
 
 - (NSString *)definitionSQLInlinePrimary:(BOOL)inlinePrimary {
-    NSMutableString *sql = [NSMutableString stringWithFormat:@"%@ %@", KamoORMQuoteName(_name), _type];
+    // SQLite makes a column an alias of the 64-bit rowid (and allows
+    // AUTOINCREMENT) only when its type is exactly INTEGER, so both
+    // increments and bigIncrements are written that way.
+    NSString *type = _increments ? @"INTEGER" : _type;
+    NSMutableString *sql = [NSMutableString stringWithFormat:@"%@ %@", KamoORMQuoteName(_name), type];
     if (_increments) {
         [sql appendString:@" PRIMARY KEY AUTOINCREMENT NOT NULL"];
     } else {
@@ -187,7 +190,11 @@ typedef NS_ENUM(NSInteger, KamoORMTableCommandType) {
     return column;
 }
 
-- (KamoColumnBuilder *)bigIncrements:(NSString *)name { return [self increments:name]; }
+- (KamoColumnBuilder *)bigIncrements:(NSString *)name {
+    KamoColumnBuilder *column = [self add:name type:@"BIGINT"];
+    [column markIncrements];
+    return column;
+}
 - (KamoColumnBuilder *)string:(NSString *)name { return [self string:name length:255]; }
 - (KamoColumnBuilder *)string:(NSString *)name length:(NSUInteger)length {
     return [self add:name type:[NSString stringWithFormat:@"VARCHAR(%lu)", (unsigned long)length]];
